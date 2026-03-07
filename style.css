@@ -95,77 +95,87 @@ input, textarea, select {
   max-width: 480px; margin: 0 auto; position: relative;
 }
 
-/* ===== LANDSCAPE / DESKTOP LAYOUT ===== */
-/* Only trigger on real wide/landscape contexts, not tiny landscape phones */
-@media (min-width: 768px) {
-  #app {
-    flex-direction: row;
-    max-width: 100%;
-    height: 100dvh;
-  }
-  .bottom-nav {
-    flex-direction: column;
-    width: 80px;
-    min-width: 80px;
-    height: 100dvh;
-    border-top: none;
-    border-right: 1px solid var(--border);
-    padding: 0;
-    order: -1;
-    justify-content: flex-start;
-    align-items: center;
-    gap: 2px;
-    overflow: hidden;
-  }
-  .bottom-nav::before {
-    content: 'Z·';
-    font-family: 'Syne', sans-serif; font-weight: 800; font-size: 20px;
-    color: var(--accent);
-    display: flex; align-items: center; justify-content: center;
-    width: 100%; padding: 18px 0 14px;
-    border-bottom: 1px solid var(--border);
-    margin-bottom: 6px;
-    flex-shrink: 0;
-    word-break: normal;
-  }
-  .nav-item {
-    width: 64px; height: 60px;
-    padding: 8px 4px 6px;
-    border-radius: var(--shape-md);
-    flex-direction: column; gap: 4px;
-    flex: none;
-  }
-  .nav-item::before {
-    top: 50%; left: 0;
-    transform: translateY(-50%);
-    width: 3px; height: 0;
-    border-radius: 0 3px 3px 0;
-    transition: height .3s cubic-bezier(.34,1.56,.64,1);
-  }
-  .nav-item.active::before { width: 3px; height: 32px; }
-  .nav-item.active::after {
-    content: none;
-  }
-  /* Remove top indicator bar on desktop */
-  .nav-item::after { display: none; }
-  .nav-label { font-size: 9px; letter-spacing: 0; }
+/* ================================================================
+   RESPONSIVE — Zenith
+   Mobile-first.
+   768–1023px → Tablette  : layout mobile élargi, bottom nav conservé
+   ≥1024px    → Desktop   : sidebar gauche + topbar + contenu grid
+   ≥1440px    → Large     : breathing room supplémentaire
+   ================================================================ */
 
-  .app-header {
-    /* Header sits above content area only */
-    position: relative;
+/* ──────────────────────────────────────────────────────────────────
+   TABLETTE 768–1023px
+   Même structure que mobile, contenu élargi et marges généreuses.
+   On annule ici tout héritage du vieux hack sidebar 768px.
+────────────────────────────────────────────────────────────────── */
+@media (min-width: 768px) and (max-width: 1023px) {
+  #app {
+    flex-direction: column;
+    max-width: 720px;
   }
+
+  /* ── Bottom nav : garder en bas ── */
+  .bottom-nav {
+    flex-direction: row !important;
+    width: 100% !important;
+    height: var(--nav-h) !important;
+    min-width: unset !important;
+    border-top: 1px solid var(--border) !important;
+    border-right: none !important;
+    padding: 0 !important;
+    order: 0 !important;
+    justify-content: stretch !important;
+    align-items: stretch !important;
+    gap: 0 !important;
+    background: var(--nav-bg) !important;
+    backdrop-filter: blur(24px) !important;
+    -webkit-backdrop-filter: blur(24px) !important;
+  }
+  .bottom-nav::before { display: none !important; }
+
+  /* ── Nav items : rétablir le style mobile ── */
+  .nav-item {
+    flex: 1 !important;
+    flex-direction: column !important;
+    gap: 3px !important;
+    width: auto !important;
+    height: auto !important;
+    padding: 10px 4px 8px !important;
+    border-radius: 0 !important;
+    border: none !important;
+    background: transparent !important;
+    color: var(--text-3) !important;
+    justify-content: center !important;
+    align-items: center !important;
+  }
+  .nav-item.active { color: var(--accent) !important; background: transparent !important; }
+  .nav-item::before {
+    content: '' !important;
+    display: block !important;
+    position: absolute !important;
+    top: 0 !important; left: 50% !important;
+    transform: translateX(-50%) !important;
+    width: 0 !important; height: 2.5px !important;
+    background: var(--accent) !important;
+    border-radius: 0 0 3px 3px !important;
+    transition: width .3s cubic-bezier(.34,1.56,.64,1) !important;
+  }
+  .nav-item.active::before { width: 28px !important; height: 2.5px !important; }
+  .nav-pill { display: block !important; }
+  .nav-icon-wrap { position: relative !important; width: 40px !important; height: 28px !important; }
+  .nav-icon { font-size: 22px !important; }
+  .nav-label { font-size: 10px !important; letter-spacing: .3px !important; font-family: 'Syne', sans-serif !important; }
+
+  /* ── Layout & espacements ── */
   #content { flex: 1; overflow: hidden; }
-  .tab-panel {
-    padding-bottom: 16px;
-    padding-left: 20px;
-    padding-right: 20px;
-  }
-  .fab {
-    right: 24px;
-    bottom: 24px;
-  }
-  /* Sheets still go full width of content area */
-  .sheet { max-width: 680px; }
+  .tab-panel { padding: 10px 28px calc(20px + var(--nav-h)); }
+  .app-header { padding-left: 24px; padding-right: 24px; }
+
+  /* ── Composants élargis ── */
+  .dash-grid { grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .notes-grid { grid-template-columns: repeat(3, 1fr); }
+  .chips-row  { flex-wrap: wrap; overflow-x: visible; }
+  .fab { right: calc(50% - 360px + 18px); }
 }
 
 /* ===== HEADER ===== */
@@ -776,3 +786,288 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance:none; width:17px;
 
 /* ── Utility ─────────────────────────────────────────────────────── */
 .full-width { width: 100%; }
+
+/* ──────────────────────────────────────────────────────────────────
+   DESKTOP ≥1024px
+   CSS Grid : sidebar gauche fixe (240px) + topbar + zone content
+────────────────────────────────────────────────────────────────── */
+@media (min-width: 1024px) {
+
+  /* ── Variables desktop ── */
+  :root {
+    --sidebar-dsk:  240px;
+    --topbar-dsk:   58px;
+  }
+
+  /* ── Shell CSS Grid ── */
+  #app {
+    display: grid !important;
+    grid-template-columns: var(--sidebar-dsk) 1fr;
+    grid-template-rows: var(--topbar-dsk) 1fr;
+    grid-template-areas:
+      "sidebar topbar"
+      "sidebar content";
+    max-width: 100%;
+    height: 100dvh;
+  }
+
+  /* ════════════════════════════════
+     SIDEBAR — bottom-nav repurposé
+     ════════════════════════════════ */
+  .bottom-nav {
+    grid-area: sidebar !important;
+    display: flex !important;
+    flex-direction: column !important;
+    width: var(--sidebar-dsk) !important;
+    height: 100dvh !important;
+    min-width: unset !important;
+    border-top: none !important;
+    border-right: 1px solid var(--border) !important;
+    padding: 0 10px 24px !important;
+    justify-content: flex-start !important;
+    align-items: stretch !important;
+    gap: 3px !important;
+    overflow: hidden !important;
+    background: var(--bg-elevated) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    position: relative !important;
+    z-index: 10 !important;
+  }
+
+  /* Logo "Zenith" dans la sidebar via ::before */
+  .bottom-nav::before {
+    display: flex !important;
+    content: 'Zenith' !important;
+    font-family: 'Syne', sans-serif !important;
+    font-weight: 800 !important;
+    font-size: 1.15rem !important;
+    letter-spacing: -0.5px !important;
+    background: linear-gradient(135deg, var(--accent), var(--accent-light)) !important;
+    -webkit-background-clip: text !important;
+    -webkit-text-fill-color: transparent !important;
+    background-clip: text !important;
+    color: transparent !important;
+    padding: 18px 8px 16px !important;
+    border-bottom: 1px solid var(--border) !important;
+    margin: 0 0 12px 0 !important;
+    flex-shrink: 0 !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    width: 100% !important;
+  }
+
+  /* Nav items — lignes avec icône + label */
+  .nav-item {
+    flex-direction: row !important;
+    justify-content: flex-start !important;
+    align-items: center !important;
+    gap: 11px !important;
+    width: 100% !important;
+    height: 42px !important;
+    min-height: unset !important;
+    padding: 0 10px !important;
+    border-radius: var(--shape-md) !important;
+    flex: none !important;
+    color: var(--text-2) !important;
+    background: transparent !important;
+    transition: background .18s, color .18s !important;
+  }
+  .nav-item:hover {
+    background: var(--accent-soft) !important;
+    color: var(--accent) !important;
+  }
+  .nav-item.active {
+    background: var(--accent-soft) !important;
+    color: var(--accent) !important;
+    font-weight: 600 !important;
+  }
+  /* Masquer tous les indicateurs mobiles */
+  .nav-item::before,
+  .nav-item.active::before,
+  .nav-item::after,
+  .nav-item.active::after { display: none !important; }
+  .nav-pill { display: none !important; }
+  .nav-icon-wrap {
+    width: 24px !important;
+    height: 24px !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+  }
+  .nav-icon { font-size: 17px !important; }
+  .nav-item.active .nav-icon { transform: none !important; }
+  .nav-label {
+    font-size: .875rem !important;
+    font-weight: 500 !important;
+    letter-spacing: 0 !important;
+    font-family: 'DM Sans', sans-serif !important;
+  }
+
+  /* ════════════════════════════════
+     TOPBAR — app-header repurposé
+     ════════════════════════════════ */
+  .app-header {
+    grid-area: topbar !important;
+    border-bottom: 1px solid var(--border);
+    padding: 0 28px !important;
+    padding-top: 0 !important;
+    height: var(--topbar-dsk);
+    background: var(--bg-elevated);
+    display: flex;
+    align-items: center;
+    justify-content: flex-end; /* actions à droite */
+    z-index: 10;
+    flex-shrink: 0;
+  }
+  /* Logo masqué dans la topbar — il est dans la sidebar */
+  .app-logo { display: none !important; }
+
+  /* ════════════════════════════════
+     ZONE CONTENT
+     ════════════════════════════════ */
+  #content {
+    grid-area: content !important;
+    overflow: hidden;
+    background: var(--bg);
+  }
+
+  .tab-panel {
+    padding: 28px 40px 40px !important;
+  }
+
+  /* ════════════════════════════════
+     DASHBOARD
+     ════════════════════════════════ */
+  .dash-grid {
+    grid-template-columns: repeat(4, 1fr) !important;
+    gap: 14px;
+  }
+
+  /* Dashboard panel en 2 colonnes pour les charts */
+  #panel-dashboard {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    column-gap: 20px;
+    align-items: start;
+  }
+  /* Éléments qui s'étendent sur toute la largeur */
+  #panel-dashboard .global-ring-card,
+  #panel-dashboard .streak-banner,
+  #panel-dashboard .dash-grid,
+  #panel-dashboard .section-header { grid-column: 1 / -1; }
+  /* Charts en 2 colonnes */
+  #panel-dashboard .chart-card:nth-of-type(1) { grid-column: 1 / -1; }
+  #panel-dashboard .chart-card:nth-of-type(2) { grid-column: 1; }
+  #panel-dashboard .chart-card:nth-of-type(3) { grid-column: 2; }
+
+  /* ════════════════════════════════
+     TASKS
+     ════════════════════════════════ */
+  /* Hover effect */
+  .task-item {
+    transition: transform .15s ease, border-color .2s, background .2s !important;
+    cursor: default;
+  }
+  .task-item:hover {
+    transform: translateX(4px);
+    border-color: var(--border-hover);
+    background: var(--bg-card-hover);
+  }
+  /* Limiter la largeur de la liste pour la lisibilité */
+  #panel-tasks .search-bar,
+  #panel-tasks .chips-row,
+  #panel-tasks #taskList,
+  #panel-tasks #taskEmptyState { max-width: 800px; }
+
+  /* ════════════════════════════════
+     POMODORO : layout 2 colonnes
+     ════════════════════════════════ */
+  #panel-pomodoro {
+    display: grid;
+    grid-template-columns: 290px 1fr;
+    column-gap: 36px;
+    align-items: start;
+  }
+  /* Colonne gauche : tabs + ring + contrôles */
+  #panel-pomodoro > *:nth-child(1),
+  #panel-pomodoro > *:nth-child(2),
+  #panel-pomodoro > *:nth-child(3) { grid-column: 1; }
+  /* Colonne droite : lien tâche + son + historique */
+  #panel-pomodoro > *:nth-child(4),
+  #panel-pomodoro > *:nth-child(5),
+  #panel-pomodoro > *:nth-child(6) { grid-column: 2; grid-row: auto; }
+  /* Ring légèrement plus grand */
+  .pomo-ring-container { width: 240px !important; height: 240px !important; }
+  .pomo-ring-container svg { width: 240px !important; height: 240px !important; }
+  .pomo-time { font-size: 3rem !important; }
+
+  /* ════════════════════════════════
+     NOTES
+     ════════════════════════════════ */
+  .notes-grid { grid-template-columns: repeat(3, 1fr) !important; }
+  .note-card:hover { transform: translateY(-2px); box-shadow: var(--shadow); }
+
+  /* ════════════════════════════════
+     MODALS : dialog centré
+     ════════════════════════════════ */
+  .modal-overlay { align-items: center !important; padding: 20px !important; }
+  .sheet {
+    border-radius: var(--shape-xl) !important;
+    max-width: 540px !important;
+    max-height: 88dvh !important;
+    width: 92% !important;
+    transform: scale(.94) translateY(12px) !important;
+    transition: transform .3s cubic-bezier(.32,.72,0,1), opacity .3s !important;
+    opacity: 0;
+  }
+  .modal-overlay.open .sheet {
+    transform: scale(1) translateY(0) !important;
+    opacity: 1 !important;
+  }
+  .sheet-handle { display: none !important; }
+  .sheet-body { padding-bottom: 24px !important; }
+  #settingsModal .sheet { max-width: 440px !important; }
+
+  /* ════════════════════════════════
+     FAB + TOAST + DRAWER
+     ════════════════════════════════ */
+  .fab {
+    right: 36px !important;
+    bottom: 36px !important;
+  }
+
+  /* Toast centré dans la zone content (droite de la sidebar) */
+  .toast {
+    bottom: 24px !important;
+    left: calc(var(--sidebar-dsk) + (100vw - var(--sidebar-dsk)) / 2) !important;
+  }
+
+  /* Drawer de filtres légèrement plus large */
+  .drawer { width: min(360px, calc(100vw - var(--sidebar-dsk))) !important; }
+
+  /* ════════════════════════════════
+     TYPOGRAPHY + MISC
+     ════════════════════════════════ */
+  .chips-row  { flex-wrap: wrap; overflow-x: visible; }
+  ::-webkit-scrollbar { width: 5px; }
+  .stat-card { padding: 18px 16px; }
+  .section-title { font-size: 11.5px; letter-spacing: 1.4px; }
+}
+
+/* ──────────────────────────────────────────────────────────────────
+   LARGE DESKTOP ≥1440px — breathing room supplémentaire
+────────────────────────────────────────────────────────────────── */
+@media (min-width: 1440px) {
+  :root { --sidebar-dsk: 260px; }
+  .tab-panel { padding: 36px 56px 48px !important; }
+  .notes-grid { grid-template-columns: repeat(4, 1fr) !important; }
+  #panel-tasks .search-bar,
+  #panel-tasks .chips-row,
+  #panel-tasks #taskList,
+  #panel-tasks #taskEmptyState { max-width: 900px; }
+  .pomo-ring-container { width: 260px !important; height: 260px !important; }
+  .pomo-ring-container svg { width: 260px !important; height: 260px !important; }
+  .pomo-time { font-size: 3.3rem !important; }
+  #panel-pomodoro { grid-template-columns: 320px 1fr; column-gap: 44px; }
+}
