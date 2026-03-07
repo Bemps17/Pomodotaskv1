@@ -1,111 +1,90 @@
 // =====================================================================
-// Zenith — Service Worker v1
-// Stratégie : Cache First pour assets statiques,
-//             Network First pour les sons Freesound (optionnels)
+// Zenith — Service Worker v2
+// Cache First pour app shell + libs CDN
+// Network First pour sons Freesound (streaming audio)
 // =====================================================================
 
-const CACHE_NAME    = 'zenith-v1';
-const SOUND_CACHE   = 'zenith-sounds-v1';
+const CACHE_NAME  = 'zenith-v2';
+const SOUND_CACHE = 'zenith-sounds-v1';
 
-// Assets à précacher au premier chargement
+// Seuls les fichiers CERTAINS d'exister au precache
 const PRECACHE_URLS = [
   '/',
   '/index.html',
   '/manifest.json',
   '/icons/icon-192x192.png',
   '/icons/icon-512x512.png',
-  '/icons/apple-touch-icon.png',
-  // Libs JS (CDN) — mises en cache à la première utilisation
 ];
 
 // ── Installation ──────────────────────────────────────────────────────
 self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then(cache => cache.addAll(PRECACHE_URLS))
+      .then(cache => {
+        // addAll échoue si un seul 404 — on fait des ajouts individuels
+        return Promise.allSettled(
+          PRECACHE_URLS.map(url =>
+            cache.add(url).catch(e => console.warn('[SW] precache skip:', url, e))
+          )
+        );
+      })
       .then(() => self.skipWaiting())
   );
 });
 
-// ── Activation (nettoyage des anciens caches) ─────────────────────────
+// ── Activation ────────────────────────────────────────────────────────
 self.addEventListener('activate', event => {
   event.waitUntil(
-    caches.keys().then(keys =>
-      Promise.all(
+    caches.keys()
+      .then(keys => Promise.all(
         keys
           .filter(k => k !== CACHE_NAME && k !== SOUND_CACHE)
           .map(k => caches.delete(k))
-      )
-    ).then(() => self.clients.claim())
+      ))
+      .then(() => self.clients.claim())
   );
 });
 
-// ── Fetch — stratégie hybride ─────────────────────────────────────────
+// ── Fetch ─────────────────────────────────────────────────────────────
 self.addEventListener('fetch', event => {
+  // Ignorer les requêtes non-GET et les API Google OAuth
+  if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
+  if (url.hostname.includes('accounts.google.com') ||
+      url.hostname.includes('googleapis.com') ||
+      url.hostname.includes('gstatic.com') && url.pathname.includes('gsi')) return;
 
-  // Sons Freesound → Network First (qualité), fallback cache
+  // Sons Freesound → Network First, cache en fallback
   if (url.hostname === 'cdn.freesound.org') {
-    event.respondWith(networkFirstSound(event.request));
+    event.respondWith(networkFirst(event.request, SOUND_CACHE));
     return;
   }
 
-  // Libs CDN (cdnjs, jsdelivr) → Cache First (perf)
-  if (url.hostname.includes('cdnjs.cloudflare.com') ||
-      url.hostname.includes('cdn.jsdelivr.net') ||
-      url.hostname.includes('fonts.googleapis.com') ||
-      url.hostname.includes('fonts.gstatic.com') ||
-      url.hostname.includes('accounts.google.com')) {
-    event.respondWith(cacheFirstCDN(event.request));
-    return;
-  }
-
-  // App shell (index.html, assets locaux) → Cache First
-  event.respondWith(cacheFirstApp(event.request));
+  // Tout le reste (app shell, CDN libs, fonts) → Cache First
+  event.respondWith(cacheFirst(event.request, CACHE_NAME));
 });
 
-// ── Stratégies ────────────────────────────────────────────────────────
-
-/** Cache First — app shell */
-async function cacheFirstApp(request) {
+async function cacheFirst(request, cacheName) {
   const cached = await caches.match(request);
   if (cached) return cached;
   try {
     const response = await fetch(request);
-    if (response.ok) {
-      const cache = await caches.open(CACHE_NAME);
+    if (response.ok && response.status < 300) {
+      const cache = await caches.open(cacheName);
       cache.put(request, response.clone());
     }
     return response;
   } catch {
-    // Offline et pas en cache → page offline de secours
     const fallback = await caches.match('/index.html');
     return fallback || new Response('Offline', { status: 503 });
   }
 }
 
-/** Cache First — libs CDN */
-async function cacheFirstCDN(request) {
-  const cached = await caches.match(request);
-  if (cached) return cached;
+async function networkFirst(request, cacheName) {
   try {
     const response = await fetch(request);
     if (response.ok) {
-      const cache = await caches.open(CACHE_NAME);
-      cache.put(request, response.clone());
-    }
-    return response;
-  } catch {
-    return new Response('', { status: 503 });
-  }
-}
-
-/** Network First — sons (stream audio) */
-async function networkFirstSound(request) {
-  try {
-    const response = await fetch(request);
-    if (response.ok) {
-      const cache = await caches.open(SOUND_CACHE);
+      const cache = await caches.open(cacheName);
       cache.put(request, response.clone());
     }
     return response;

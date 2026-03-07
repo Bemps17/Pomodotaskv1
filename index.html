@@ -1418,6 +1418,8 @@ async function loadAllData() {
     dbGetAll('notes'),
     dbGetAll('sessions')
   ]);
+  // Restore manual sort order (sortOrder field, ascending)
+  tasks.sort((a, b) => (a.sortOrder ?? 9999) - (b.sortOrder ?? 9999));
 }
 
 // ===================== TOAST =====================
@@ -1494,7 +1496,8 @@ function normalizeTask(t) {
     })) : [],
     done: Boolean(t.done),
     createdAt: t.createdAt || todayStr(),
-    completedAt: t.completedAt || null
+    completedAt: t.completedAt || null,
+    sortOrder: typeof t.sortOrder === 'number' ? t.sortOrder : 9999
   };
 }
 
@@ -1832,10 +1835,17 @@ function renderTasks() {
       fallbackOnBody: true,        // attache le clone au body pour éviter clipping
       // ────────────────────────────────────────────────────
       onEnd: async () => {
+        // Rebuild tasks array in new DOM order
         const ids = Array.from(list.querySelectorAll('.task-item')).map(el => el.dataset.id);
-        tasks = ids.map(id => tasks.find(t => t.id === id)).filter(Boolean);
-        // No need to re-save all to IDB since order is derived at render time
-        // But for completeness, update all with a sortOrder field if needed
+        const reordered = ids.map(id => tasks.find(t => t.id === id)).filter(Boolean);
+        // Assign sortOrder based on new position
+        reordered.forEach((t, i) => { t.sortOrder = i; });
+        // Keep non-visible tasks (filtered out) at end
+        const visibleIds = new Set(ids);
+        tasks.forEach(t => { if (!visibleIds.has(t.id)) t.sortOrder = 9999; });
+        tasks = [...reordered, ...tasks.filter(t => !visibleIds.has(t.id))];
+        // Persist all reordered tasks to IDB
+        await dbBulkPut('tasks', tasks);
       }
     });
   }
@@ -2541,41 +2551,41 @@ const SOUND_CATALOG = {
 // DISPATCHER HYBRIDE — Howler (online) / Web Audio (offline)
 // =====================================================================
 
-// ── Détection de connectivité réelle (ping CDN) ───────────────────────
-// navigator.onLine est non fiable (PWA, captive portals, etc.)
-// On sonde directement le CDN Howler pour savoir si on peut streamer.
-let _onlineCache   = null;   // true | false | null (pas encore testé)
-let _onlinePromise = null;   // Promise en cours
+// ── Détection de connectivité — méthode fiable ───────────────────────
+// Freesound bloque les requêtes HEAD. On utilise une image beacon
+// sur un CDN CORS-permissif (cdnjs) pour tester la connectivité.
+let _onlineCache   = null;
+let _onlinePromise = null;
 
 async function checkOnline() {
-  // Résultat récent (< 10s) → on réutilise
   if (_onlineCache !== null) return _onlineCache;
-  // Test déjà en cours → on attend
   if (_onlinePromise) return _onlinePromise;
 
   _onlinePromise = (async () => {
+    // Vérification rapide via navigator.onLine d'abord
+    if (!navigator.onLine) { _onlineCache = false; _onlinePromise = null; return false; }
+
     try {
-      // Sonde légère : HEAD sur un asset Freesound (< 1 KB, CORS OK)
+      // Beacon GET sur une petite ressource cdnjs (CORS OK, ~1KB)
       const ctrl = new AbortController();
-      const tid  = setTimeout(() => ctrl.abort(), 3000); // timeout 3s
+      const tid  = setTimeout(() => ctrl.abort(), 4000);
       const r = await fetch(
-        'https://cdn.freesound.org/previews/346/346641-hq.mp3',
-        { method: 'HEAD', signal: ctrl.signal, cache: 'no-store' }
+        'https://cdnjs.cloudflare.com/ajax/libs/howler/2.2.4/howler.min.js',
+        { method: 'GET', signal: ctrl.signal, cache: 'force-cache',
+          headers: { Range: 'bytes=0-100' } } // ne charger que 100 octets
       );
       clearTimeout(tid);
-      _onlineCache = r.ok;
+      // 200 ou 206 (Partial Content) = online
+      _onlineCache = r.ok || r.status === 206;
     } catch {
       _onlineCache = false;
     }
-    // Reset le cache après 15s pour re-tester à la prochaine demande
-    setTimeout(() => { _onlineCache = null; _onlinePromise = null; }, 15000);
+    setTimeout(() => { _onlineCache = null; _onlinePromise = null; }, 20000);
     return _onlineCache;
   })();
 
   return _onlinePromise;
 }
-
-function isOnline() { return navigator.onLine; } // fallback sync (non utilisé seul)
 
 /** Indique le mode actif dans l'UI */
 function showEngineTag(mode) {
