@@ -16,6 +16,7 @@ const PRECACHE_URLS = [
   '/manifest.json',
   '/icon-192x192.png',
   '/icon-512x512.png',
+  '/favicon.webp',
 ];
 
 // ── Installation ──────────────────────────────────────────────────────
@@ -56,8 +57,16 @@ self.addEventListener('fetch', event => {
       (url.hostname.includes('gstatic.com') && url.pathname.includes('gsi'))) return;
 
   // FIX 2 — Requêtes avec cache-busting (_z=timestamp) → réseau direct, pas de SW cache
+  //         catch explicite pour éviter un unhandled rejection en console si offline
   if (url.searchParams.has('_z')) {
-    event.respondWith(fetch(event.request));
+    event.respondWith(
+      fetch(event.request).catch(() =>
+        new Response(JSON.stringify({ offline: true }), {
+          status: 503,
+          headers: { 'Content-Type': 'application/json' }
+        })
+      )
+    );
     return;
   }
 

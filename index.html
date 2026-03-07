@@ -94,11 +94,6 @@ if ("serviceWorker" in navigator) {
   <div class="app-header">
     <span class="app-logo">Zenith<span style="-webkit-text-fill-color:var(--accent);color:var(--accent)">.</span></span>
     <div class="header-actions">
-      <!-- FIX 3 — Bouton install PWA, affiché par JS via beforeinstallprompt -->
-      <button id="pwaInstallBtn" title="Installer Zenith sur cet appareil">
-        <i class="ph ph-device-mobile" style="font-size:13px"></i>
-        Installer
-      </button>
       <button class="icon-btn" id="themeToggleBtn"><i class="ph ph-moon"></i></button>
       <button class="icon-btn" id="settingsBtn"><i class="ph ph-gear"></i></button>
       <button class="icon-btn" id="filterDrawerBtn"><i class="ph ph-faders"></i></button>
@@ -461,6 +456,18 @@ if ("serviceWorker" in navigator) {
         </div>
         <div style="margin-top:8px;font-size:.7rem;color:var(--text-3);line-height:1.6">
           Les données sont sauvegardées dans un fichier <code style="background:var(--surface);padding:1px 4px;border-radius:3px">zenith-sync.json</code> sur ton Google Drive.
+        </div>
+      </div>
+
+      <!-- Installation PWA -->
+      <div class="settings-section" id="pwaInstallSection" style="display:none">
+        <div class="settings-section-title"><i class="ph ph-device-mobile" style="font-size:13px"></i> Installation</div>
+        <button id="pwaInstallBtn" class="btn-primary" style="width:100%;justify-content:center;gap:10px">
+          <i class="ph ph-download-simple" style="font-size:16px"></i>
+          Installer Zenith sur cet appareil
+        </button>
+        <div style="margin-top:8px;font-size:.7rem;color:var(--text-3);line-height:1.6">
+          Installe l'application sur ton écran d'accueil pour un accès rapide et une expérience pleine page.
         </div>
       </div>
 

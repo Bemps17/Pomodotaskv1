@@ -771,31 +771,8 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance:none; width:17px;
 .validation-errors { background:rgba(255,82,82,.1); border:1px solid rgba(255,82,82,.25); border-radius:var(--shape-md); padding:12px 14px; margin-bottom:14px; }
 .validation-errors li { font-size:.8rem; color:var(--high); margin-bottom:4px; padding-left:12px; list-style:disc; margin-left:12px; }
 
-/* ── PWA Install Button (BUG 3 FIX) ─────────────────────────────── */
-#pwaInstallBtn {
-  display: none;
-  align-items: center;
-  gap: 6px;
-  background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 70%, #fff));
-  color: #fff;
-  border: none;
-  border-radius: var(--shape-full);
-  padding: 7px 13px;
-  font-size: .78rem;
-  font-weight: 600;
-  font-family: var(--font-ui);
-  cursor: pointer;
-  box-shadow: 0 2px 12px color-mix(in srgb, var(--accent) 40%, transparent);
-  transition: opacity .2s, transform .2s;
-  white-space: nowrap;
-}
-#pwaInstallBtn.visible {
-  display: flex;
-}
-#pwaInstallBtn:active {
-  opacity: .8;
-  transform: scale(.97);
-}
+/* ── PWA Install Section (dans les paramètres) ───────────────────── */
+#pwaInstallSection { border-top: 1px solid var(--surface); padding-top: 18px; }
 
 /* ── Utility ─────────────────────────────────────────────────────── */
 .full-width { width: 100%; }

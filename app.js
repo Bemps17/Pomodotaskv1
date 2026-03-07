@@ -1633,7 +1633,8 @@ document.getElementById('pwaInstallBtn')?.addEventListener('click', async () => 
   const { outcome } = await _deferredInstallPrompt.userChoice;
   console.log('[PWA] Install choice:', outcome);
   _deferredInstallPrompt = null;
-  document.getElementById('pwaInstallBtn')?.classList.remove('visible');
+  const section = document.getElementById('pwaInstallSection');
+  if (section) section.style.display = 'none';
 });
 document.getElementById('closeSettingsBtn').addEventListener('click', () => closeModal('settingsModal'));
 
@@ -2101,16 +2102,16 @@ window.addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault();
   // Stocker l'événement pour le déclencher sur clic bouton
   _deferredInstallPrompt = e;
-  // Afficher le bouton d'installation dans le header
-  const btn = document.getElementById('pwaInstallBtn');
-  if (btn) btn.classList.add('visible');
+  // Afficher la section d'installation dans les paramètres
+  const section = document.getElementById('pwaInstallSection');
+  if (section) section.style.display = '';
   console.log('[PWA] Install prompt ready');
 });
 
 window.addEventListener('appinstalled', () => {
   _deferredInstallPrompt = null;
-  const btn = document.getElementById('pwaInstallBtn');
-  if (btn) btn.classList.remove('visible');
+  const section = document.getElementById('pwaInstallSection');
+  if (section) section.style.display = 'none';
   console.log('[PWA] App installed successfully');
 });
 
