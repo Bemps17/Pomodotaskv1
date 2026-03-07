@@ -796,3 +796,6 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance:none; width:17px;
   opacity: .8;
   transform: scale(.97);
 }
+
+/* ── Utility ─────────────────────────────────────────────────────── */
+.full-width { width: 100%; }
