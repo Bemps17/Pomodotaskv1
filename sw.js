@@ -1,33 +1,32 @@
 // =====================================================================
-// Zenith — Service Worker v2
-// Cache First pour app shell + libs CDN
-// Network First pour sons Freesound (streaming audio)
+// Zenith — Service Worker v3
+// FIX 2 — cacheFirst ne retourne plus /index.html pour les requêtes non-navigate
+//          → les fetch qui échouent reçoivent un vrai 503, pas un 200 trompeur
 // =====================================================================
 
-const CACHE_NAME  = 'zenith-v2';
+const CACHE_NAME  = 'zenith-v3';  // ← bumped pour invalider l'ancien cache
 const SOUND_CACHE = 'zenith-sounds-v1';
 
-// Seuls les fichiers CERTAINS d'exister au precache
+// Icônes à la racine (FIX 4 — plus de /icons/)
 const PRECACHE_URLS = [
   '/',
   '/index.html',
+  '/style.css',
+  '/app.js',
   '/manifest.json',
-  '/icons/icon-192x192.png',
-  '/icons/icon-512x512.png',
+  '/icon-192x192.png',
+  '/icon-512x512.png',
 ];
 
 // ── Installation ──────────────────────────────────────────────────────
 self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then(cache => {
-        // addAll échoue si un seul 404 — on fait des ajouts individuels
-        return Promise.allSettled(
-          PRECACHE_URLS.map(url =>
-            cache.add(url).catch(e => console.warn('[SW] precache skip:', url, e))
-          )
-        );
-      })
+      .then(cache => Promise.allSettled(
+        PRECACHE_URLS.map(url =>
+          cache.add(url).catch(e => console.warn('[SW] precache skip:', url, e))
+        )
+      ))
       .then(() => self.skipWaiting())
   );
 });
@@ -47,26 +46,36 @@ self.addEventListener('activate', event => {
 
 // ── Fetch ─────────────────────────────────────────────────────────────
 self.addEventListener('fetch', event => {
-  // Ignorer les requêtes non-GET et les API Google OAuth
   if (event.request.method !== 'GET') return;
+
   const url = new URL(event.request.url);
+
+  // Google OAuth → toujours réseau direct, pas de cache
   if (url.hostname.includes('accounts.google.com') ||
       url.hostname.includes('googleapis.com') ||
-      url.hostname.includes('gstatic.com') && url.pathname.includes('gsi')) return;
+      (url.hostname.includes('gstatic.com') && url.pathname.includes('gsi'))) return;
 
-  // Sons Freesound → Network First, cache en fallback
+  // FIX 2 — Requêtes avec cache-busting (_z=timestamp) → réseau direct, pas de SW cache
+  if (url.searchParams.has('_z')) {
+    event.respondWith(fetch(event.request));
+    return;
+  }
+
+  // Sons streaming → Network First
   if (url.hostname === 'cdn.freesound.org') {
     event.respondWith(networkFirst(event.request, SOUND_CACHE));
     return;
   }
 
-  // Tout le reste (app shell, CDN libs, fonts) → Cache First
+  // App shell + CDN libs → Cache First
   event.respondWith(cacheFirst(event.request, CACHE_NAME));
 });
 
+// ── Cache First (FIX 2: fallback correct selon le type de requête) ────
 async function cacheFirst(request, cacheName) {
   const cached = await caches.match(request);
   if (cached) return cached;
+
   try {
     const response = await fetch(request);
     if (response.ok && response.status < 300) {
@@ -75,11 +84,21 @@ async function cacheFirst(request, cacheName) {
     }
     return response;
   } catch {
-    const fallback = await caches.match('/index.html');
-    return fallback || new Response('Offline', { status: 503 });
+    // FIX 2 — Retourner /index.html SEULEMENT pour les navigations (pages)
+    //          Pour les assets/fetch API → 503 propre afin que checkOnline() détecte bien l'offline
+    if (request.mode === 'navigate') {
+      const fallback = await caches.match('/index.html');
+      return fallback || new Response('Offline', { status: 503, headers: { 'Content-Type': 'text/plain' } });
+    }
+    // Assets, scripts, fetch API → 503 explicite
+    return new Response(JSON.stringify({ offline: true }), {
+      status: 503,
+      headers: { 'Content-Type': 'application/json' }
+    });
   }
 }
 
+// ── Network First ─────────────────────────────────────────────────────
 async function networkFirst(request, cacheName) {
   try {
     const response = await fetch(request);

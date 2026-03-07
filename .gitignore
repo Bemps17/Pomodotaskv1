@@ -1,26 +1,4 @@
-# OS
 .DS_Store
-.DS_Store?
-._*
-.Spotlight-V100
-.Trashes
-Thumbs.db
-desktop.ini
-
-# Editor
-.vscode/
-.idea/
-*.swp
-*.swo
-
-# Logs
-*.log
-npm-debug.log*
-
-# Netlify
-.netlify/
-
-# Env (ne jamais committer les clés)
 .env
-.env.local
-.env.production
+node_modules/
+*.log
