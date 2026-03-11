@@ -1769,35 +1769,137 @@ document.getElementById('exportBtn').addEventListener('click', () => {
   showToast('<i class="ph ph-export" style="font-size:13px"></i> Export réussi !');
 });
 
+// ===================== SMART IMPORT SYSTEM =====================
+let _importPending = null; // JSON parsé mis en attente pendant que le modal est ouvert
+
 document.getElementById('importBtnTrigger').addEventListener('click', () => document.getElementById('importFileInput').click());
-document.getElementById('importFileInput').addEventListener('change', async e => {
+
+document.getElementById('importFileInput').addEventListener('change', e => {
   const file = e.target.files[0]; if (!file) return;
   const reader = new FileReader();
-  reader.onload = async ev => {
+  reader.onload = ev => {
     let data;
     try { data = JSON.parse(ev.target.result); }
     catch { showToast('<i class="ph ph-x-circle" style="font-size:13px"></i> JSON invalide'); return; }
+
     const errors = validateImportData(data);
     if (errors.length) {
-      const errHtml = `<ul class="validation-errors">${errors.map(e=>`<li>${escHtml(e)}</li>`).join('')}</ul>`;
-      // Show errors in a simple way (prepend to panel)
-      const panel = document.getElementById('panel-dashboard');
-      const existing = panel.querySelector('.validation-errors');
-      if (existing) existing.parentElement?.remove();
-      const errDiv = document.createElement('div');
-      errDiv.innerHTML = errHtml + `<button class="btn-ghost" onclick="this.parentElement.remove()" style="margin-top:8px;width:100%;font-size:.8rem">Fermer</button>`;
-      panel.prepend(errDiv);
       showToast(`<i class="ph ph-warning" style="font-size:13px"></i> ${errors.length} erreur${errors.length>1?'s':''} de validation`);
+      console.warn('[Zenith Import] Erreurs :', errors);
       return;
     }
-    // Normalize and import
-    if (Array.isArray(data.tasks)) { tasks = data.tasks.map(normalizeTask); await dbBulkPut('tasks', tasks); }
-    if (Array.isArray(data.notes)) { notes = data.notes.map(normalizeNote); await dbBulkPut('notes', notes); }
-    if (Array.isArray(data.sessions)) { sessions = data.sessions.map(normalizeSession); await dbBulkPut('sessions', sessions); }
-    buildFuseIndexes(); renderAll();
-    showToast('<i class="ph ph-download-simple" style="font-size:13px"></i> Import réussi !');
+
+    _importPending = data;
+
+    // Supporte {tasks,notes} (export complet) ET {tasksToAdd,notesToAdd} (ajout seul)
+    const inTasks    = Array.isArray(data.tasksToAdd)    ? data.tasksToAdd    : (Array.isArray(data.tasks)    ? data.tasks    : []);
+    const inNotes    = Array.isArray(data.notesToAdd)    ? data.notesToAdd    : (Array.isArray(data.notes)    ? data.notes    : []);
+    const inSessions = Array.isArray(data.sessionsToAdd) ? data.sessionsToAdd : (Array.isArray(data.sessions) ? data.sessions : []);
+
+    // Calcul des doublons pour l'aperçu
+    const exTaskIds = new Set(tasks.map(t => t.id));
+    const exNoteIds = new Set(notes.map(n => n.id));
+    const dupT = inTasks.filter(t  => exTaskIds.has(String(t.id))).length;
+    const dupN = inNotes.filter(n  => exNoteIds.has(String(n.id))).length;
+
+    document.getElementById('importPreviewContent').innerHTML = [
+      `<b>Tâches :</b> ${inTasks.length} &nbsp;(<span style="color:var(--accent)">+${inTasks.length - dupT} nouvelles</span>${dupT ? `, <span style="color:#f59e42">${dupT} doublons</span>` : ''})`,
+      `<b>Notes :</b> ${inNotes.length} &nbsp;(<span style="color:var(--accent)">+${inNotes.length - dupN} nouvelles</span>${dupN ? `, <span style="color:#f59e42">${dupN} doublons</span>` : ''})`,
+      inSessions.length ? `<b>Sessions Pomodoro :</b> ${inSessions.length}` : null,
+      data._meta?.exportedAt ? `<b>Exporté le :</b> ${new Date(data._meta.exportedAt).toLocaleDateString('fr-FR')}` : null
+    ].filter(Boolean).join('<br>');
+
+    document.getElementById('importPreview').style.display = 'block';
+    _refreshImportStats();
+    openModal('importModal');
   };
   reader.readAsText(file); e.target.value = '';
+});
+
+// Recalcul des stats à chaque changement de mode
+document.querySelectorAll('input[name="importMode"]').forEach(r => r.addEventListener('change', _refreshImportStats));
+
+function _refreshImportStats() {
+  if (!_importPending) return;
+  const mode = document.querySelector('input[name="importMode"]:checked')?.value || 'merge';
+  document.getElementById('importReplaceWarn').style.display = mode === 'replace' ? 'block' : 'none';
+
+  const inTasks = Array.isArray(_importPending.tasksToAdd) ? _importPending.tasksToAdd : (Array.isArray(_importPending.tasks) ? _importPending.tasks : []);
+  const inNotes = Array.isArray(_importPending.notesToAdd) ? _importPending.notesToAdd : (Array.isArray(_importPending.notes) ? _importPending.notes : []);
+  const exTaskIds = new Set(tasks.map(t => t.id));
+  const exNoteIds = new Set(notes.map(n => n.id));
+  const newT = inTasks.filter(t => !exTaskIds.has(String(t.id))).length;
+  const newN = inNotes.filter(n => !exNoteIds.has(String(n.id))).length;
+  const dupT = inTasks.length - newT, dupN = inNotes.length - newN;
+
+  let msg = '';
+  if (mode === 'replace') {
+    msg = `Résultat : <b>${inTasks.length}</b> tâche${inTasks.length>1?'s':''} · <b>${inNotes.length}</b> note${inNotes.length>1?'s':''} (remplacement total)`;
+  } else if (mode === 'overwrite') {
+    msg = `Résultat : <b>${tasks.length + newT}</b> tâches · <b>${notes.length + newN}</b> notes (<b>${dupT+dupN}</b> doublon${dupT+dupN>1?'s':''} écrasé${dupT+dupN>1?'s':''})`;
+  } else {
+    msg = `Ajouts : <b>+${newT}</b> tâche${newT!==1?'s':''} · <b>+${newN}</b> note${newN!==1?'s':''}`;
+    if (dupT+dupN > 0) msg += ` &nbsp;·&nbsp; <span style="color:#f59e42">${dupT+dupN} doublon${dupT+dupN>1?'s':''} ignoré${dupT+dupN>1?'s':''}</span>`;
+  }
+  const el = document.getElementById('importStats');
+  el.innerHTML = msg; el.style.display = 'block';
+}
+
+document.getElementById('importConfirmBtn').addEventListener('click', async () => {
+  if (!_importPending) return;
+  const mode = document.querySelector('input[name="importMode"]:checked')?.value || 'merge';
+  const data = _importPending;
+
+  const normT = (Array.isArray(data.tasksToAdd)    ? data.tasksToAdd    : (Array.isArray(data.tasks)    ? data.tasks    : [])).map(normalizeTask);
+  const normN = (Array.isArray(data.notesToAdd)    ? data.notesToAdd    : (Array.isArray(data.notes)    ? data.notes    : [])).map(normalizeNote);
+  const normS = (Array.isArray(data.sessionsToAdd) ? data.sessionsToAdd : (Array.isArray(data.sessions) ? data.sessions : [])).map(normalizeSession);
+
+  if (mode === 'replace') {
+    // Reset complet
+    tasks = normT; notes = normN; sessions = normS;
+    await dbBulkPut('tasks', tasks);
+    await dbBulkPut('notes', notes);
+    await dbBulkPut('sessions', sessions);
+
+  } else if (mode === 'overwrite') {
+    // Fusion : le fichier importé gagne sur les IDs conflictuels
+    const tMap = new Map(tasks.map(t => [t.id, t]));
+    normT.forEach(t => tMap.set(t.id, t));
+    tasks = [...tMap.values()];
+
+    const nMap = new Map(notes.map(n => [n.id, n]));
+    normN.forEach(n => nMap.set(n.id, n));
+    notes = [...nMap.values()];
+
+    const sMap = new Map(sessions.map(s => [s.id, s]));
+    normS.forEach(s => sMap.set(s.id, s));
+    sessions = [...sMap.values()];
+
+    await dbBulkPut('tasks', tasks);
+    await dbBulkPut('notes', notes);
+    await dbBulkPut('sessions', sessions);
+
+  } else {
+    // Fusion douce : on n'ajoute que les IDs absents
+    const exT = new Set(tasks.map(t => t.id));
+    const exN = new Set(notes.map(n => n.id));
+    const exS = new Set(sessions.map(s => s.id));
+    const addT = normT.filter(t => !exT.has(t.id));
+    const addN = normN.filter(n => !exN.has(n.id));
+    const addS = normS.filter(s => !exS.has(s.id));
+    tasks.push(...addT); notes.push(...addN); sessions.push(...addS);
+    if (addT.length) await dbBulkPut('tasks',    addT);
+    if (addN.length) await dbBulkPut('notes',    addN);
+    if (addS.length) await dbBulkPut('sessions', addS);
+  }
+
+  buildFuseIndexes(); renderAll();
+  closeModal('importModal');
+  _importPending = null;
+
+  const icons  = { replace:'ph-arrows-clockwise', overwrite:'ph-git-merge', merge:'ph-download-simple' };
+  const labels = { replace:'Remplacement effectué', overwrite:'Fusion avec écrasement OK', merge:'Fusion réussie' };
+  showToast(`<i class="ph ${icons[mode]}" style="font-size:13px"></i> ${labels[mode]} — ${tasks.length} tâche${tasks.length>1?'s':''} · ${notes.length} note${notes.length>1?'s':''}`);
 });
 
 // ===================== KEYBOARD =====================
@@ -1979,9 +2081,22 @@ async function gdriveDownload() {
     const errors = validateImportData(data);
     if (errors.length) { setSyncStatus('error', 'Données invalides'); showToast('<i class="ph ph-warning"></i> Fichier cloud invalide'); return; }
 
-    if (Array.isArray(data.tasks))    { tasks    = data.tasks.map(normalizeTask);    await dbBulkPut('tasks',    tasks); }
-    if (Array.isArray(data.notes))    { notes    = data.notes.map(normalizeNote);    await dbBulkPut('notes',    notes); }
-    if (Array.isArray(data.sessions)) { sessions = data.sessions.map(normalizeSession); await dbBulkPut('sessions', sessions); }
+    // Cloud restore : Drive est source de vérité — mode "overwrite" (IDs Drive gagnent)
+    if (Array.isArray(data.tasks)) {
+      const m = new Map(tasks.map(t => [t.id, t]));
+      data.tasks.map(normalizeTask).forEach(t => m.set(t.id, t));
+      tasks = [...m.values()]; await dbBulkPut('tasks', tasks);
+    }
+    if (Array.isArray(data.notes)) {
+      const m = new Map(notes.map(n => [n.id, n]));
+      data.notes.map(normalizeNote).forEach(n => m.set(n.id, n));
+      notes = [...m.values()]; await dbBulkPut('notes', notes);
+    }
+    if (Array.isArray(data.sessions)) {
+      const m = new Map(sessions.map(s => [s.id, s]));
+      data.sessions.map(normalizeSession).forEach(s => m.set(s.id, s));
+      sessions = [...m.values()]; await dbBulkPut('sessions', sessions);
+    }
 
     buildFuseIndexes(); renderAll();
     setSyncStatus('connected', 'Restauré · ' + new Date().toLocaleTimeString('fr-FR', {hour:'2-digit',minute:'2-digit'}));

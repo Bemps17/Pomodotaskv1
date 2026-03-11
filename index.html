@@ -322,6 +322,61 @@ if ("serviceWorker" in navigator) {
   </div>
 </div>
 
+<!-- IMPORT MODAL -->
+<div class="modal-overlay" id="importModal">
+  <div class="sheet">
+    <div class="sheet-handle"></div>
+    <div class="sheet-header">
+      <span class="sheet-title"><i class="ph ph-download-simple"></i> Importer des données</span>
+      <button class="sheet-close-btn" onclick="closeModal('importModal')" aria-label="Fermer"><i class="ph ph-x"></i></button>
+    </div>
+    <div class="sheet-body">
+      <!-- Aperçu fichier -->
+      <div id="importPreview" style="background:var(--bg-input);border-radius:var(--shape-md);padding:12px 14px;margin-bottom:14px;font-size:.82rem;line-height:1.7;display:none">
+        <div style="font-weight:600;margin-bottom:6px;color:var(--accent)"><i class="ph ph-file-js"></i> Aperçu du fichier</div>
+        <div id="importPreviewContent"></div>
+      </div>
+      <!-- Mode -->
+      <div class="input-group">
+        <label class="input-label">Mode d'import</label>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:4px">
+          <label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;padding:10px 12px;border-radius:var(--shape-md);border:1px solid var(--border);background:var(--bg-input)">
+            <input type="radio" name="importMode" value="merge" checked style="margin-top:2px;accent-color:var(--accent)">
+            <div>
+              <div style="font-weight:600;font-size:.85rem"><i class="ph ph-git-merge" style="color:var(--accent)"></i> Fusionner <span style="font-size:.75rem;opacity:.55;font-weight:400">— recommandé</span></div>
+              <div style="font-size:.76rem;opacity:.6;margin-top:2px">Ajoute les nouveaux éléments. Les doublons (même ID) sont ignorés.</div>
+            </div>
+          </label>
+          <label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;padding:10px 12px;border-radius:var(--shape-md);border:1px solid var(--border);background:var(--bg-input)">
+            <input type="radio" name="importMode" value="overwrite" style="margin-top:2px;accent-color:var(--accent)">
+            <div>
+              <div style="font-weight:600;font-size:.85rem"><i class="ph ph-arrows-clockwise" style="color:#f59e42"></i> Écraser les doublons</div>
+              <div style="font-size:.76rem;opacity:.6;margin-top:2px">Fusionne et remplace les entrées ayant le même ID par celles du fichier.</div>
+            </div>
+          </label>
+          <label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;padding:10px 12px;border-radius:var(--shape-md);border:1px solid var(--border);background:var(--bg-input)">
+            <input type="radio" name="importMode" value="replace" style="margin-top:2px;accent-color:var(--accent)">
+            <div>
+              <div style="font-weight:600;font-size:.85rem"><i class="ph ph-warning" style="color:#ef4444"></i> Remplacer tout</div>
+              <div style="font-size:.76rem;opacity:.6;margin-top:2px">Supprime toutes les données actuelles et importe le fichier.</div>
+            </div>
+          </label>
+        </div>
+      </div>
+      <!-- Avertissement replace -->
+      <div id="importReplaceWarn" style="display:none;background:rgba(239,68,68,.12);border:1px solid rgba(239,68,68,.3);border-radius:var(--shape-md);padding:10px 12px;font-size:.8rem;color:#ef4444;margin-top:4px">
+        <i class="ph ph-warning-circle"></i> <strong>Attention :</strong> toutes tes tâches, notes et sessions actuelles seront définitivement supprimées.
+      </div>
+      <!-- Stats -->
+      <div id="importStats" style="display:none;font-size:.8rem;opacity:.7;margin-top:10px;padding:8px 12px;background:var(--bg-input);border-radius:var(--shape-md)"></div>
+      <div style="display:flex;gap:8px;margin-top:16px">
+        <button class="btn-primary" id="importConfirmBtn" style="flex:1"><i class="ph ph-check"></i> Confirmer l'import</button>
+        <button class="btn-ghost" onclick="closeModal('importModal')">Annuler</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- NOTE MODAL -->
 <div class="modal-overlay" id="noteModal">
   <div class="sheet">
