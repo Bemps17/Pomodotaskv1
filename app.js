@@ -1324,31 +1324,26 @@ const SOUND_CATALOG = {
 // DISPATCHER HYBRIDE — Tone.js (online/local) / Web Audio (offline)
 // =====================================================================
 
-// ── Détection de connectivité (sans Range header — évite le CORS preflight) ──
-let _onlineCache   = null;
-let _onlinePromise = null;
+// ── Connectivité — navigator.onLine suffit (pas de probe fetch) ───────
+// La probe fetch vers gstatic était instable selon le réseau/SW.
+// Tone.js gère lui-même l'erreur si le CDN est inaccessible → fallback offline.
+function checkOnline() {
+  return navigator.onLine;
+}
 
-async function checkOnline() {
-  if (_onlineCache !== null) return _onlineCache;
-  if (_onlinePromise) return _onlinePromise;
-
-  _onlinePromise = (async () => {
-    if (!navigator.onLine) { _onlineCache = false; _onlinePromise = null; return false; }
-    try {
-      const ctrl = new AbortController();
-      const tid  = setTimeout(() => ctrl.abort(), 4000);
-      // mode:'no-cors' → pas de preflight, pas de CORS error, throw seulement si réseau mort
-      await fetch(`https://www.gstatic.com/generate_204?_z=${Date.now()}`,
-        { method: 'GET', signal: ctrl.signal, cache: 'no-store', mode: 'no-cors' });
-      clearTimeout(tid);
-      _onlineCache = true; // si pas throw → online
-    } catch {
-      _onlineCache = false;
-    }
-    setTimeout(() => { _onlineCache = null; _onlinePromise = null; }, 10000);
-    return _onlineCache;
-  })();
-  return _onlinePromise;
+// ── Chargement dynamique de Tone.js (si absent du cache SW) ──────────
+let _toneLoading = null;
+function ensureTone() {
+  if (window.Tone) return Promise.resolve(true);
+  if (_toneLoading)  return _toneLoading;
+  _toneLoading = new Promise(resolve => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/tone@14.8.49/build/Tone.js';
+    s.onload  = () => { _toneLoading = null; resolve(true); };
+    s.onerror = () => { _toneLoading = null; resolve(false); };
+    document.head.appendChild(s);
+  });
+  return _toneLoading;
 }
 
 /** Badge moteur audio dans le titre */
@@ -1405,44 +1400,44 @@ function stopAllSounds() {
   currentSound = 'none';
 }
 
-/** Lecture online via Tone.js Player */
+/** Lecture online via Tone.js — API correcte (load → start) */
 async function playSoundOnline(type) {
   const catalog = SOUND_CATALOG[type];
   if (!catalog || !window.Tone) return playSoundOffline(type);
 
   try {
-    await Tone.start(); // débloquer AudioContext après geste utilisateur
-    const vol = getVol();
+    await Tone.start(); // débloquer AudioContext (requis après geste utilisateur)
 
-    const player = new Tone.Player({
-      url: catalog.urls[0],      // Tone.Player gère un seul src (pas de fallback multi-url)
-      loop: true,
-      fadeIn: 0.7,
-      volume: Tone.gainToDb(vol),
-      onerror: () => {
-        // 1er URL échoue → tenter le 2nd
-        player.dispose(); activeTonePlayer = null;
-        if (catalog.urls[1]) {
-          const p2 = new Tone.Player({
-            url: catalog.urls[1], loop: true, fadeIn: 0.7, volume: Tone.gainToDb(vol),
-            onerror: () => { p2.dispose(); showEngineTag('offline'); playSoundOffline(type); showToast('<i class="ph ph-wifi-slash"></i> CDN indisponible, bascule synthèse'); }
-          }).toDestination();
-          p2.autostart = true;
-          activeTonePlayer = p2;
-          showEngineTag('online');
-        } else {
-          showEngineTag('offline');
-          playSoundOffline(type);
-          showToast('<i class="ph ph-wifi-slash"></i> CDN indisponible, bascule synthèse');
-        }
+    const vol = Math.max(0.001, getVol()); // évite gainToDb(0) = -Infinity
+
+    // Essaie les URLs dans l'ordre, bascule offline si toutes échouent
+    const tryLoad = async (idx) => {
+      if (idx >= catalog.urls.length) {
+        showToast('<i class="ph ph-wifi-slash"></i> CDN indisponible, bascule synthèse');
+        showEngineTag('offline');
+        playSoundOffline(type);
+        return;
       }
-    }).toDestination();
+      const player = new Tone.Player().toDestination();
+      player.loop    = true;
+      player.fadeIn  = 0.7;
+      player.volume.value = Tone.gainToDb(vol);
+      try {
+        await player.load(catalog.urls[idx]);
+        if (currentSound !== type) { player.dispose(); return; } // annulé entre-temps
+        player.start();
+        activeTonePlayer = player;
+        showEngineTag('online');
+      } catch(e) {
+        player.dispose();
+        await tryLoad(idx + 1); // URL suivante
+      }
+    };
 
-    player.autostart = true;
-    activeTonePlayer = player;
-    showEngineTag('online');
+    await tryLoad(0);
+
   } catch(e) {
-    console.warn('[Tone] playSoundOnline error:', e);
+    console.warn('[Tone] playSoundOnline:', e);
     playSoundOffline(type);
   }
 }
@@ -1454,24 +1449,20 @@ async function playSoundLocal(objectUrl) {
   }
   try {
     await Tone.start();
-    const vol = getVol();
-    const player = new Tone.Player({
-      url: objectUrl,
-      loop: true,
-      fadeIn: 0.7,
-      volume: Tone.gainToDb(vol),
-      onerror: () => {
-        player.dispose(); activeTonePlayer = null;
-        showToast('<i class="ph ph-warning-circle"></i> Format audio non supporté');
-        showEngineTag('offline');
-      }
-    }).toDestination();
-    player.autostart = true;
+    const vol = Math.max(0.001, getVol());
+    const player = new Tone.Player().toDestination();
+    player.loop   = true;
+    player.fadeIn = 0.7;
+    player.volume.value = Tone.gainToDb(vol);
+    await player.load(objectUrl);
+    if (currentSound !== 'local') { player.dispose(); return; }
+    player.start();
     activeTonePlayer = player;
     showEngineTag('local');
   } catch(e) {
-    console.warn('[Tone] playSoundLocal error:', e);
-    showToast('<i class="ph ph-warning-circle"></i> Erreur lecture fichier local');
+    console.warn('[Tone] playSoundLocal:', e);
+    showToast('<i class="ph ph-warning-circle"></i> Format audio non supporté');
+    showEngineTag('offline');
   }
 }
 
@@ -1503,19 +1494,19 @@ async function playSound(type) {
     return;
   }
 
-  const online = await checkOnline();
-  if (online && window.Tone) playSoundOnline(type);
-  else                        playSoundOffline(type);
+  if (checkOnline()) {
+    const toneOk = await ensureTone();
+    if (toneOk) { playSoundOnline(type); return; }
+  }
+  playSoundOffline(type);
 }
 
 // ── Volume en temps réel (Tone.js + Web Audio synthesis) ─────────────
 document.getElementById('volumeSlider').addEventListener('input', () => {
-  const v = getVol();
-  // Tone.js player (online ou local)
+  const v = Math.max(0.001, getVol()); // gainToDb(0) = -Infinity → crash
   if (activeTonePlayer) {
     try { activeTonePlayer.volume.value = Tone.gainToDb(v); } catch(e) {}
   }
-  // Web Audio synthesis (offline)
   if (AC.master) { AC.master.gain.value = v; }
 });
 
@@ -1564,13 +1555,11 @@ document.getElementById('localAudioInput').addEventListener('change', e => {
 
 // ── Reconnexion automatique (offline → online) ────────────────────────
 window.addEventListener('online', async () => {
-  _onlineCache = null;
   if (!currentSound || currentSound === 'none' || currentSound === 'local') return;
-  const online = await checkOnline();
-  if (!online) return;
+  const toneOk = await ensureTone();
+  if (!toneOk) return;
   showToast('<i class="ph ph-wifi-high"></i> Connexion rétablie — qualité améliorée');
   const type = currentSound;
-  // Stop synthèse Web Audio
   activeTimers.forEach(id => clearTimeout(id)); activeTimers = [];
   if (AC.master) AC.master.gain.linearRampToValueAtTime(0, AC.t + 0.4);
   setTimeout(() => {
@@ -1582,7 +1571,6 @@ window.addEventListener('online', async () => {
 
 // ── Déconnexion (online → offline) ───────────────────────────────────
 window.addEventListener('offline', () => {
-  _onlineCache = false;
   if (!currentSound || currentSound === 'none' || currentSound === 'local') return;
   showToast('<i class="ph ph-wifi-slash"></i> Hors ligne — bascule synthèse locale');
   if (activeTonePlayer) {

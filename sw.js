@@ -4,7 +4,7 @@
 //          → les fetch qui échouent reçoivent un vrai 503, pas un 200 trompeur
 // =====================================================================
 
-const CACHE_NAME  = 'zenith-v3';  // ← bumped pour invalider l'ancien cache
+const CACHE_NAME  = 'zenith-v4';  // ← bumped → force rechargement index.html + app.js
 const SOUND_CACHE = 'zenith-sounds-v1';
 
 // Icônes à la racine (FIX 4 — plus de /icons/)
