@@ -844,7 +844,9 @@ const AC = {
 let currentSound  = 'none';
 let activeNodes   = [];   // noeuds Web Audio → cleanup au changement
 let activeTimers  = [];   // setTimeout IDs → cleanup
-let activeHowl    = null; // instance Howler courante (mode online)
+let activeTonePlayer = null; // instance Tone.Player courante (mode online / local)
+let localFileUrl  = null; // ObjectURL du fichier audio local chargé
+let localFileName = '';   // nom affiché dans le bouton
 
 function getVol() { return parseInt(document.getElementById('volumeSlider').value) / 100; }
 
@@ -1319,12 +1321,10 @@ const SOUND_CATALOG = {
 };
 
 // =====================================================================
-// DISPATCHER HYBRIDE — Howler (online) / Web Audio (offline)
+// DISPATCHER HYBRIDE — Tone.js (online/local) / Web Audio (offline)
 // =====================================================================
 
-// ── Détection de connectivité — méthode fiable ───────────────────────
-// Freesound bloque les requêtes HEAD. On utilise une image beacon
-// sur un CDN CORS-permissif (cdnjs) pour tester la connectivité.
+// ── Détection de connectivité (sans Range header — évite le CORS preflight) ──
 let _onlineCache   = null;
 let _onlinePromise = null;
 
@@ -1333,34 +1333,25 @@ async function checkOnline() {
   if (_onlinePromise) return _onlinePromise;
 
   _onlinePromise = (async () => {
-    // Vérification rapide via navigator.onLine d'abord
     if (!navigator.onLine) { _onlineCache = false; _onlinePromise = null; return false; }
-
     try {
-      // Beacon GET sur une petite ressource cdnjs (CORS OK, ~1KB)
       const ctrl = new AbortController();
       const tid  = setTimeout(() => ctrl.abort(), 4000);
-      // FIX 2 — cache-busting timestamp → le SW ne trouvera jamais cette URL en cache
-      //         cache:'no-store' → force réseau réel, contourne Cache First du SW
-      const r = await fetch(
-        `https://cdnjs.cloudflare.com/ajax/libs/howler/2.2.4/howler.min.js?_z=${Date.now()}`,
-        { method: 'GET', signal: ctrl.signal, cache: 'no-store',
-          headers: { Range: 'bytes=0-100' } }
-      );
+      // mode:'no-cors' → pas de preflight, pas de CORS error, throw seulement si réseau mort
+      await fetch(`https://www.gstatic.com/generate_204?_z=${Date.now()}`,
+        { method: 'GET', signal: ctrl.signal, cache: 'no-store', mode: 'no-cors' });
       clearTimeout(tid);
-      // 200 ou 206 (Partial Content) = online
-      _onlineCache = r.ok || r.status === 206;
+      _onlineCache = true; // si pas throw → online
     } catch {
       _onlineCache = false;
     }
-    setTimeout(() => { _onlineCache = null; _onlinePromise = null; }, 10000); // FIX 2 — TTL réduit à 10s
+    setTimeout(() => { _onlineCache = null; _onlinePromise = null; }, 10000);
     return _onlineCache;
   })();
-
   return _onlinePromise;
 }
 
-/** Indique le mode actif dans l'UI */
+/** Badge moteur audio dans le titre */
 function showEngineTag(mode) {
   let tag = document.getElementById('soundEngineTag');
   if (!tag) {
@@ -1370,28 +1361,31 @@ function showEngineTag(mode) {
     const title = document.querySelector('.sound-title');
     if (title) title.appendChild(tag);
   }
-  if (mode === 'online') {
-    tag.textContent = 'ONLINE';
-    tag.style.background = 'rgba(105,240,174,.18)';
-    tag.style.color = 'var(--low)';
-  } else {
-    tag.textContent = 'OFFLINE';
-    tag.style.background = 'rgba(255,214,10,.18)';
-    tag.style.color = '#e6c000';
-  }
+  const styles = {
+    online:  { text: 'ONLINE',  bg: 'rgba(105,240,174,.18)', color: 'var(--low)' },
+    offline: { text: 'OFFLINE', bg: 'rgba(255,214,10,.18)',  color: '#e6c000' },
+    local:   { text: 'LOCAL',   bg: 'rgba(139,92,246,.18)',  color: '#a78bfa' },
+  };
+  const s = styles[mode] || styles.offline;
+  tag.textContent = s.text;
+  tag.style.background = s.bg;
+  tag.style.color = s.color;
 }
 
-/** Stop propre — les deux moteurs */
+/** Stop propre — Tone.js + Web Audio synthesis */
 function stopAllSounds() {
-  // Stop Howler
-  if (activeHowl) {
+  // Stop Tone.js player
+  if (activeTonePlayer) {
     try {
-      activeHowl.fade(activeHowl.volume(), 0, 350);
-      setTimeout(() => { try { activeHowl.stop(); activeHowl.unload(); } catch(e){} }, 370);
-    } catch(e) { try { activeHowl.stop(); } catch(e2){} }
-    activeHowl = null;
+      activeTonePlayer.stop();
+      // Dispose après un court délai pour laisser le fade se terminer
+      const p = activeTonePlayer;
+      setTimeout(() => { try { p.dispose(); } catch(e){} }, 400);
+    } catch(e) {}
+    activeTonePlayer = null;
   }
-  // Stop Web Audio nodes
+
+  // Stop Web Audio synthesis nodes
   activeTimers.forEach(id => clearTimeout(id));
   activeTimers = [];
   if (AC.master) {
@@ -1401,38 +1395,84 @@ function stopAllSounds() {
     AC.master.gain.linearRampToValueAtTime(0, AC.t + 0.3);
   }
   setTimeout(() => {
-    activeNodes.forEach(n => { try { n.lfo ? (n.lfo.stop(), n.lfoG.disconnect()) : (n.stop?.(), n.disconnect?.()); } catch(e){} });
+    activeNodes.forEach(n => {
+      try { n.lfo ? (n.lfo.stop(), n.lfoG.disconnect()) : (n.stop?.(), n.disconnect?.()); }
+      catch(e){}
+    });
     activeNodes = [];
     if (AC.master) AC.master.gain.value = getVol();
   }, 320);
   currentSound = 'none';
 }
 
-/** Lecture online via Howler */
-function playSoundOnline(type) {
+/** Lecture online via Tone.js Player */
+async function playSoundOnline(type) {
   const catalog = SOUND_CATALOG[type];
-  if (!catalog || !window.Howl) return playSoundOffline(type); // fallback si Howl pas encore chargé
+  if (!catalog || !window.Tone) return playSoundOffline(type);
 
-  const vol = getVol();
-  const howl = new Howl({
-    src: catalog.urls,
-    html5: true,
-    loop: true,
-    volume: 0,
-    preload: true,
-    onplay: () => { howl.fade(0, vol, 700); },
-    onloaderror: () => {
-      // CDN inaccessible → bascule offline
-      howl.stop(); howl.unload(); activeHowl = null;
-      showToast('<i class="ph ph-wifi-slash"></i> CDN indisponible, bascule synthèse');
-      showEngineTag('offline');
-      playSoundOffline(type);
-    },
-    onplayerror: (_, e) => { howl.once('unlock', () => howl.play()); },
-  });
-  howl.play();
-  activeHowl = howl;
-  showEngineTag('online');
+  try {
+    await Tone.start(); // débloquer AudioContext après geste utilisateur
+    const vol = getVol();
+
+    const player = new Tone.Player({
+      url: catalog.urls[0],      // Tone.Player gère un seul src (pas de fallback multi-url)
+      loop: true,
+      fadeIn: 0.7,
+      volume: Tone.gainToDb(vol),
+      onerror: () => {
+        // 1er URL échoue → tenter le 2nd
+        player.dispose(); activeTonePlayer = null;
+        if (catalog.urls[1]) {
+          const p2 = new Tone.Player({
+            url: catalog.urls[1], loop: true, fadeIn: 0.7, volume: Tone.gainToDb(vol),
+            onerror: () => { p2.dispose(); showEngineTag('offline'); playSoundOffline(type); showToast('<i class="ph ph-wifi-slash"></i> CDN indisponible, bascule synthèse'); }
+          }).toDestination();
+          p2.autostart = true;
+          activeTonePlayer = p2;
+          showEngineTag('online');
+        } else {
+          showEngineTag('offline');
+          playSoundOffline(type);
+          showToast('<i class="ph ph-wifi-slash"></i> CDN indisponible, bascule synthèse');
+        }
+      }
+    }).toDestination();
+
+    player.autostart = true;
+    activeTonePlayer = player;
+    showEngineTag('online');
+  } catch(e) {
+    console.warn('[Tone] playSoundOnline error:', e);
+    playSoundOffline(type);
+  }
+}
+
+/** Lecture d'un fichier audio local via Tone.js */
+async function playSoundLocal(objectUrl) {
+  if (!objectUrl || !window.Tone) {
+    showToast('<i class="ph ph-warning"></i> Tone.js non disponible'); return;
+  }
+  try {
+    await Tone.start();
+    const vol = getVol();
+    const player = new Tone.Player({
+      url: objectUrl,
+      loop: true,
+      fadeIn: 0.7,
+      volume: Tone.gainToDb(vol),
+      onerror: () => {
+        player.dispose(); activeTonePlayer = null;
+        showToast('<i class="ph ph-warning-circle"></i> Format audio non supporté');
+        showEngineTag('offline');
+      }
+    }).toDestination();
+    player.autostart = true;
+    activeTonePlayer = player;
+    showEngineTag('local');
+  } catch(e) {
+    console.warn('[Tone] playSoundLocal error:', e);
+    showToast('<i class="ph ph-warning-circle"></i> Erreur lecture fichier local');
+  }
 }
 
 /** Lecture offline via Web Audio synthesis */
@@ -1454,44 +1494,87 @@ async function playSound(type) {
   stopAllSounds();
   if (type === 'none') { document.getElementById('soundEngineTag')?.remove(); return; }
 
-  // Attendre la fin du fadeout
-  await new Promise(r => setTimeout(r, 370));
+  await new Promise(r => setTimeout(r, 370)); // attendre fadeout
   currentSound = type;
 
-  // Test de connectivité réel (avec cache 15s)
+  if (type === 'local') {
+    if (localFileUrl) playSoundLocal(localFileUrl);
+    else showToast('<i class="ph ph-folder-open"></i> Aucun fichier local sélectionné');
+    return;
+  }
+
   const online = await checkOnline();
-  if (online && window.Howl) playSoundOnline(type);
+  if (online && window.Tone) playSoundOnline(type);
   else                        playSoundOffline(type);
 }
 
-// ── Volume en temps réel (les deux moteurs) ───────────────────────────
+// ── Volume en temps réel (Tone.js + Web Audio synthesis) ─────────────
 document.getElementById('volumeSlider').addEventListener('input', () => {
   const v = getVol();
-  if (activeHowl) { try { activeHowl.volume(v); } catch(e){} }
-  if (AC.master)  { AC.master.gain.value = v; }
+  // Tone.js player (online ou local)
+  if (activeTonePlayer) {
+    try { activeTonePlayer.volume.value = Tone.gainToDb(v); } catch(e) {}
+  }
+  // Web Audio synthesis (offline)
+  if (AC.master) { AC.master.gain.value = v; }
 });
 
 // ── Boutons son ───────────────────────────────────────────────────────
 document.querySelectorAll('.sound-btn').forEach(btn => {
   btn.addEventListener('click', () => {
+    if (btn.dataset.sound === 'local') {
+      // Si un fichier est déjà chargé → jouer directement, sinon ouvrir le picker
+      if (localFileUrl) {
+        document.querySelectorAll('.sound-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        playSound('local');
+      } else {
+        document.getElementById('localAudioInput').click();
+      }
+      return;
+    }
     document.querySelectorAll('.sound-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     playSound(btn.dataset.sound);
   });
 });
 
+// ── Fichier audio local ───────────────────────────────────────────────
+document.getElementById('localAudioInput').addEventListener('change', e => {
+  const file = e.target.files[0];
+  if (!file) return;
+
+  // Libérer l'ancien ObjectURL si besoin
+  if (localFileUrl) { URL.revokeObjectURL(localFileUrl); localFileUrl = null; }
+
+  localFileUrl  = URL.createObjectURL(file);
+  localFileName = file.name.replace(/\.[^.]+$/, '').slice(0, 14) || 'Fichier local';
+
+  // Mettre à jour le label du bouton
+  document.getElementById('localSoundLabel').textContent = localFileName;
+
+  // Activer le bouton et lancer la lecture
+  document.querySelectorAll('.sound-btn').forEach(b => b.classList.remove('active'));
+  document.getElementById('localSoundBtn').classList.add('active');
+  playSound('local');
+
+  showToast(`<i class="ph ph-folder-open"></i> ${localFileName} chargé`);
+  e.target.value = ''; // reset input pour pouvoir re-sélectionner le même fichier
+});
+
 // ── Reconnexion automatique (offline → online) ────────────────────────
 window.addEventListener('online', async () => {
-  _onlineCache = null; // forcer re-test
-  if (!currentSound || currentSound === 'none') return;
+  _onlineCache = null;
+  if (!currentSound || currentSound === 'none' || currentSound === 'local') return;
   const online = await checkOnline();
   if (!online) return;
   showToast('<i class="ph ph-wifi-high"></i> Connexion rétablie — qualité améliorée');
   const type = currentSound;
+  // Stop synthèse Web Audio
   activeTimers.forEach(id => clearTimeout(id)); activeTimers = [];
   if (AC.master) AC.master.gain.linearRampToValueAtTime(0, AC.t + 0.4);
   setTimeout(() => {
-    activeNodes.forEach(n => { try{n.lfo?n.lfo.stop():n.stop?.();}catch(e){} });
+    activeNodes.forEach(n => { try { n.lfo ? n.lfo.stop() : n.stop?.(); } catch(e){} });
     activeNodes = [];
     playSoundOnline(type);
   }, 420);
@@ -1499,12 +1582,12 @@ window.addEventListener('online', async () => {
 
 // ── Déconnexion (online → offline) ───────────────────────────────────
 window.addEventListener('offline', () => {
-  _onlineCache = false; // forcer offline immédiatement
-  if (!currentSound || currentSound === 'none') return;
+  _onlineCache = false;
+  if (!currentSound || currentSound === 'none' || currentSound === 'local') return;
   showToast('<i class="ph ph-wifi-slash"></i> Hors ligne — bascule synthèse locale');
-  if (activeHowl) {
-    try { activeHowl.fade(activeHowl.volume(), 0, 400); } catch(e) {}
-    setTimeout(() => { try { activeHowl.stop(); activeHowl.unload(); } catch(e) {}; activeHowl = null; }, 420);
+  if (activeTonePlayer) {
+    try { activeTonePlayer.stop(); const p = activeTonePlayer; setTimeout(() => { try { p.dispose(); } catch(e){} }, 400); } catch(e) {}
+    activeTonePlayer = null;
   }
   const type = currentSound;
   setTimeout(() => { currentSound = type; playSoundOffline(type); }, 450);
@@ -1769,137 +1852,35 @@ document.getElementById('exportBtn').addEventListener('click', () => {
   showToast('<i class="ph ph-export" style="font-size:13px"></i> Export réussi !');
 });
 
-// ===================== SMART IMPORT SYSTEM =====================
-let _importPending = null; // JSON parsé mis en attente pendant que le modal est ouvert
-
 document.getElementById('importBtnTrigger').addEventListener('click', () => document.getElementById('importFileInput').click());
-
-document.getElementById('importFileInput').addEventListener('change', e => {
+document.getElementById('importFileInput').addEventListener('change', async e => {
   const file = e.target.files[0]; if (!file) return;
   const reader = new FileReader();
-  reader.onload = ev => {
+  reader.onload = async ev => {
     let data;
     try { data = JSON.parse(ev.target.result); }
     catch { showToast('<i class="ph ph-x-circle" style="font-size:13px"></i> JSON invalide'); return; }
-
     const errors = validateImportData(data);
     if (errors.length) {
+      const errHtml = `<ul class="validation-errors">${errors.map(e=>`<li>${escHtml(e)}</li>`).join('')}</ul>`;
+      // Show errors in a simple way (prepend to panel)
+      const panel = document.getElementById('panel-dashboard');
+      const existing = panel.querySelector('.validation-errors');
+      if (existing) existing.parentElement?.remove();
+      const errDiv = document.createElement('div');
+      errDiv.innerHTML = errHtml + `<button class="btn-ghost" onclick="this.parentElement.remove()" style="margin-top:8px;width:100%;font-size:.8rem">Fermer</button>`;
+      panel.prepend(errDiv);
       showToast(`<i class="ph ph-warning" style="font-size:13px"></i> ${errors.length} erreur${errors.length>1?'s':''} de validation`);
-      console.warn('[Zenith Import] Erreurs :', errors);
       return;
     }
-
-    _importPending = data;
-
-    // Supporte {tasks,notes} (export complet) ET {tasksToAdd,notesToAdd} (ajout seul)
-    const inTasks    = Array.isArray(data.tasksToAdd)    ? data.tasksToAdd    : (Array.isArray(data.tasks)    ? data.tasks    : []);
-    const inNotes    = Array.isArray(data.notesToAdd)    ? data.notesToAdd    : (Array.isArray(data.notes)    ? data.notes    : []);
-    const inSessions = Array.isArray(data.sessionsToAdd) ? data.sessionsToAdd : (Array.isArray(data.sessions) ? data.sessions : []);
-
-    // Calcul des doublons pour l'aperçu
-    const exTaskIds = new Set(tasks.map(t => t.id));
-    const exNoteIds = new Set(notes.map(n => n.id));
-    const dupT = inTasks.filter(t  => exTaskIds.has(String(t.id))).length;
-    const dupN = inNotes.filter(n  => exNoteIds.has(String(n.id))).length;
-
-    document.getElementById('importPreviewContent').innerHTML = [
-      `<b>Tâches :</b> ${inTasks.length} &nbsp;(<span style="color:var(--accent)">+${inTasks.length - dupT} nouvelles</span>${dupT ? `, <span style="color:#f59e42">${dupT} doublons</span>` : ''})`,
-      `<b>Notes :</b> ${inNotes.length} &nbsp;(<span style="color:var(--accent)">+${inNotes.length - dupN} nouvelles</span>${dupN ? `, <span style="color:#f59e42">${dupN} doublons</span>` : ''})`,
-      inSessions.length ? `<b>Sessions Pomodoro :</b> ${inSessions.length}` : null,
-      data._meta?.exportedAt ? `<b>Exporté le :</b> ${new Date(data._meta.exportedAt).toLocaleDateString('fr-FR')}` : null
-    ].filter(Boolean).join('<br>');
-
-    document.getElementById('importPreview').style.display = 'block';
-    _refreshImportStats();
-    openModal('importModal');
+    // Normalize and import
+    if (Array.isArray(data.tasks)) { tasks = data.tasks.map(normalizeTask); await dbBulkPut('tasks', tasks); }
+    if (Array.isArray(data.notes)) { notes = data.notes.map(normalizeNote); await dbBulkPut('notes', notes); }
+    if (Array.isArray(data.sessions)) { sessions = data.sessions.map(normalizeSession); await dbBulkPut('sessions', sessions); }
+    buildFuseIndexes(); renderAll();
+    showToast('<i class="ph ph-download-simple" style="font-size:13px"></i> Import réussi !');
   };
   reader.readAsText(file); e.target.value = '';
-});
-
-// Recalcul des stats à chaque changement de mode
-document.querySelectorAll('input[name="importMode"]').forEach(r => r.addEventListener('change', _refreshImportStats));
-
-function _refreshImportStats() {
-  if (!_importPending) return;
-  const mode = document.querySelector('input[name="importMode"]:checked')?.value || 'merge';
-  document.getElementById('importReplaceWarn').style.display = mode === 'replace' ? 'block' : 'none';
-
-  const inTasks = Array.isArray(_importPending.tasksToAdd) ? _importPending.tasksToAdd : (Array.isArray(_importPending.tasks) ? _importPending.tasks : []);
-  const inNotes = Array.isArray(_importPending.notesToAdd) ? _importPending.notesToAdd : (Array.isArray(_importPending.notes) ? _importPending.notes : []);
-  const exTaskIds = new Set(tasks.map(t => t.id));
-  const exNoteIds = new Set(notes.map(n => n.id));
-  const newT = inTasks.filter(t => !exTaskIds.has(String(t.id))).length;
-  const newN = inNotes.filter(n => !exNoteIds.has(String(n.id))).length;
-  const dupT = inTasks.length - newT, dupN = inNotes.length - newN;
-
-  let msg = '';
-  if (mode === 'replace') {
-    msg = `Résultat : <b>${inTasks.length}</b> tâche${inTasks.length>1?'s':''} · <b>${inNotes.length}</b> note${inNotes.length>1?'s':''} (remplacement total)`;
-  } else if (mode === 'overwrite') {
-    msg = `Résultat : <b>${tasks.length + newT}</b> tâches · <b>${notes.length + newN}</b> notes (<b>${dupT+dupN}</b> doublon${dupT+dupN>1?'s':''} écrasé${dupT+dupN>1?'s':''})`;
-  } else {
-    msg = `Ajouts : <b>+${newT}</b> tâche${newT!==1?'s':''} · <b>+${newN}</b> note${newN!==1?'s':''}`;
-    if (dupT+dupN > 0) msg += ` &nbsp;·&nbsp; <span style="color:#f59e42">${dupT+dupN} doublon${dupT+dupN>1?'s':''} ignoré${dupT+dupN>1?'s':''}</span>`;
-  }
-  const el = document.getElementById('importStats');
-  el.innerHTML = msg; el.style.display = 'block';
-}
-
-document.getElementById('importConfirmBtn').addEventListener('click', async () => {
-  if (!_importPending) return;
-  const mode = document.querySelector('input[name="importMode"]:checked')?.value || 'merge';
-  const data = _importPending;
-
-  const normT = (Array.isArray(data.tasksToAdd)    ? data.tasksToAdd    : (Array.isArray(data.tasks)    ? data.tasks    : [])).map(normalizeTask);
-  const normN = (Array.isArray(data.notesToAdd)    ? data.notesToAdd    : (Array.isArray(data.notes)    ? data.notes    : [])).map(normalizeNote);
-  const normS = (Array.isArray(data.sessionsToAdd) ? data.sessionsToAdd : (Array.isArray(data.sessions) ? data.sessions : [])).map(normalizeSession);
-
-  if (mode === 'replace') {
-    // Reset complet
-    tasks = normT; notes = normN; sessions = normS;
-    await dbBulkPut('tasks', tasks);
-    await dbBulkPut('notes', notes);
-    await dbBulkPut('sessions', sessions);
-
-  } else if (mode === 'overwrite') {
-    // Fusion : le fichier importé gagne sur les IDs conflictuels
-    const tMap = new Map(tasks.map(t => [t.id, t]));
-    normT.forEach(t => tMap.set(t.id, t));
-    tasks = [...tMap.values()];
-
-    const nMap = new Map(notes.map(n => [n.id, n]));
-    normN.forEach(n => nMap.set(n.id, n));
-    notes = [...nMap.values()];
-
-    const sMap = new Map(sessions.map(s => [s.id, s]));
-    normS.forEach(s => sMap.set(s.id, s));
-    sessions = [...sMap.values()];
-
-    await dbBulkPut('tasks', tasks);
-    await dbBulkPut('notes', notes);
-    await dbBulkPut('sessions', sessions);
-
-  } else {
-    // Fusion douce : on n'ajoute que les IDs absents
-    const exT = new Set(tasks.map(t => t.id));
-    const exN = new Set(notes.map(n => n.id));
-    const exS = new Set(sessions.map(s => s.id));
-    const addT = normT.filter(t => !exT.has(t.id));
-    const addN = normN.filter(n => !exN.has(n.id));
-    const addS = normS.filter(s => !exS.has(s.id));
-    tasks.push(...addT); notes.push(...addN); sessions.push(...addS);
-    if (addT.length) await dbBulkPut('tasks',    addT);
-    if (addN.length) await dbBulkPut('notes',    addN);
-    if (addS.length) await dbBulkPut('sessions', addS);
-  }
-
-  buildFuseIndexes(); renderAll();
-  closeModal('importModal');
-  _importPending = null;
-
-  const icons  = { replace:'ph-arrows-clockwise', overwrite:'ph-git-merge', merge:'ph-download-simple' };
-  const labels = { replace:'Remplacement effectué', overwrite:'Fusion avec écrasement OK', merge:'Fusion réussie' };
-  showToast(`<i class="ph ${icons[mode]}" style="font-size:13px"></i> ${labels[mode]} — ${tasks.length} tâche${tasks.length>1?'s':''} · ${notes.length} note${notes.length>1?'s':''}`);
 });
 
 // ===================== KEYBOARD =====================
@@ -2081,22 +2062,9 @@ async function gdriveDownload() {
     const errors = validateImportData(data);
     if (errors.length) { setSyncStatus('error', 'Données invalides'); showToast('<i class="ph ph-warning"></i> Fichier cloud invalide'); return; }
 
-    // Cloud restore : Drive est source de vérité — mode "overwrite" (IDs Drive gagnent)
-    if (Array.isArray(data.tasks)) {
-      const m = new Map(tasks.map(t => [t.id, t]));
-      data.tasks.map(normalizeTask).forEach(t => m.set(t.id, t));
-      tasks = [...m.values()]; await dbBulkPut('tasks', tasks);
-    }
-    if (Array.isArray(data.notes)) {
-      const m = new Map(notes.map(n => [n.id, n]));
-      data.notes.map(normalizeNote).forEach(n => m.set(n.id, n));
-      notes = [...m.values()]; await dbBulkPut('notes', notes);
-    }
-    if (Array.isArray(data.sessions)) {
-      const m = new Map(sessions.map(s => [s.id, s]));
-      data.sessions.map(normalizeSession).forEach(s => m.set(s.id, s));
-      sessions = [...m.values()]; await dbBulkPut('sessions', sessions);
-    }
+    if (Array.isArray(data.tasks))    { tasks    = data.tasks.map(normalizeTask);    await dbBulkPut('tasks',    tasks); }
+    if (Array.isArray(data.notes))    { notes    = data.notes.map(normalizeNote);    await dbBulkPut('notes',    notes); }
+    if (Array.isArray(data.sessions)) { sessions = data.sessions.map(normalizeSession); await dbBulkPut('sessions', sessions); }
 
     buildFuseIndexes(); renderAll();
     setSyncStatus('connected', 'Restauré · ' + new Date().toLocaleTimeString('fr-FR', {hour:'2-digit',minute:'2-digit'}));
