@@ -2,9 +2,18 @@ name: Release
 
 # Quand une nouvelle version (package.json) arrive sur main, crée le tag vX.Y.Z
 # et une release GitHub dont le texte est la section correspondante du CHANGELOG.
+# Lancement manuel possible (onglet Actions) pour taguer une ancienne version, ex. 3.0.0 sur 7cf71da18b804808975ac5cb055a42fdcd31ea1e.
 on:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version à taguer (ex. 3.0.0). Vide = celle de package.json"
+        required: false
+      sha:
+        description: "Commit à taguer. Vide = dernier commit de la branche"
+        required: false
 
 permissions:
   contents: write
@@ -18,11 +27,17 @@ jobs:
           fetch-depth: 0
       - name: Lire la version
         id: v
-        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          echo "version=${INPUT_VERSION:-$(node -p "require('./package.json').version")}" >> "$GITHUB_OUTPUT"
+          echo "sha=${INPUT_SHA:-$GITHUB_SHA}" >> "$GITHUB_OUTPUT"
       - name: Créer le tag et la release si besoin
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.v.outputs.version }}
+          TARGET: ${{ steps.v.outputs.sha }}
         run: |
           if git rev-parse "v$VERSION" >/dev/null 2>&1; then
             echo "v$VERSION existe déjà, rien à faire."; exit 0
@@ -33,4 +48,4 @@ jobs:
             on && /^\[.*\]: / { exit }
             on { print }
           ' CHANGELOG.md > notes.md
-          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Zenith v$VERSION" --notes-file notes.md
+          gh release create "v$VERSION" --target "$TARGET" --title "Zenith v$VERSION" --notes-file notes.md
