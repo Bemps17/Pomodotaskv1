@@ -12,7 +12,7 @@
 <meta name="description" content="Productivité offline-first : tâches, Pomodoro, notes, statistiques.">
 <link rel="manifest" href="/manifest.json">
 <!-- FIX 4 — Icônes à la racine, plus de /icons/ -->
-<link rel="icon" href="/favicon.webp">
+<link rel="icon" href="/favicon.ico">
 <link rel="apple-touch-icon" href="/icon-192x192.png">
 
 <!-- Fonts -->
@@ -550,6 +550,11 @@ if ("serviceWorker" in navigator) {
           Utilise le même Client ID OAuth que la sync Drive. Active aussi l'<b>API Google Calendar</b> dans la console Google Cloud.
           Les événements de ton agenda principal s'affichent dans l'onglet Agenda, et tu peux y envoyer tes tâches datées.
         </div>
+      </div>
+
+      <div class="app-version-row">
+        Zenith <span id="appVersion"></span> ·
+        <a href="https://github.com/Bemps17/Pomodotaskv1/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Nouveautés</a>
       </div>
 
       <!-- Installation PWA -->

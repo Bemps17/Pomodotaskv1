@@ -62,6 +62,16 @@ git push -u origin main
 
 Le jeton Google dure environ 1 h : passé ce délai, le bouton devient **Reconnecter Google**.
 
+## 🔖 Versions
+
+La version courante est dans `package.json` (affichée aussi dans Paramètres). L'historique est dans [CHANGELOG.md](CHANGELOG.md).
+
+1. Pendant le travail, note chaque changement sous `## [Non publié]` dans le CHANGELOG
+2. Pour publier : `npm run version -- 3.2.0` (met à jour `package.json`, `app.js`, `sw.js` et date la section du CHANGELOG)
+3. Merge sur `main` : la CI crée le tag `v3.2.0` et la release GitHub
+
+`npm run check` vérifie la syntaxe JS et que tous les fichiers annoncent la même version (lancé aussi par la CI sur chaque PR).
+
 ## 🛠 Stack technique
 
 | Couche | Techno |
