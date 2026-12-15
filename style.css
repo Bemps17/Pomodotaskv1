@@ -118,11 +118,11 @@ input, textarea, select {
   .bottom-nav {
     flex-direction: row !important;
     width: 100% !important;
-    height: var(--nav-h) !important;
+    height: calc(var(--nav-h) + var(--safe-bottom)) !important;
     min-width: unset !important;
     border-top: 1px solid var(--border) !important;
     border-right: none !important;
-    padding: 0 !important;
+    padding: 0 0 var(--safe-bottom) !important;
     order: 0 !important;
     justify-content: stretch !important;
     align-items: stretch !important;
@@ -207,7 +207,8 @@ input, textarea, select {
   backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);
   border-top: 1px solid var(--border);
   padding-bottom: var(--safe-bottom);
-  display: flex; height: var(--nav-h); z-index: 10;
+  /* border-box : la hauteur inclut la zone de la barre de navigation Android / iOS */
+  display: flex; height: calc(var(--nav-h) + var(--safe-bottom)); z-index: 10;
 }
 .nav-item {
   flex: 1; border: none; background: transparent; color: var(--text-3);
