@@ -35,7 +35,12 @@ const DEFAULT_SETTINGS = {
   lastActiveDate: null,
   completionDates: [],
   pomoDailyGoal: 4,
-  activeTab: 'tasks'
+  activeTab: 'tasks',
+  agendaView: 'week',
+  agendaDate: null,
+  voiceEnabled: true,
+  voiceTextFocus: "Session de focus terminée. C'est l'heure de la pause !",
+  voiceTextBreak: "Pause terminée. C'est reparti !"
 };
 
 // ===================== STATE =====================
@@ -57,7 +62,13 @@ let undoToastTimer = null;
 
 // ===================== UTILS =====================
 function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2,6); }
-function todayStr() { return new Date().toISOString().slice(0,10); }
+function dateKey(d) {
+  const x = d instanceof Date ? d : new Date(d);
+  return `${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,'0')}-${String(x.getDate()).padStart(2,'0')}`;
+}
+function todayStr() { return dateKey(new Date()); }
+function parseKey(k) { const [y,m,d] = k.split('-').map(Number); return new Date(y, m-1, d); }
+function addDays(k, n) { const d = parseKey(k); d.setDate(d.getDate()+n); return dateKey(d); }
 function escHtml(s) {
   if (!s) return '';
   return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#039;');
@@ -263,7 +274,13 @@ function normalizeTask(t) {
     done: Boolean(t.done),
     createdAt: t.createdAt || todayStr(),
     completedAt: t.completedAt || null,
-    sortOrder: typeof t.sortOrder === 'number' ? t.sortOrder : 9999
+    sortOrder: typeof t.sortOrder === 'number' ? t.sortOrder : 9999,
+    dueDate: /^\d{4}-\d{2}-\d{2}$/.test(t.dueDate || '') ? t.dueDate : null,
+    dueTime: /^\d{2}:\d{2}$/.test(t.dueTime || '') ? t.dueTime : null,
+    duration: Number(t.duration) > 0 ? Number(t.duration) : 30,
+    recurrence: ['daily','weekdays','weekly','monthly'].includes(t.recurrence) ? t.recurrence : null,
+    gcalEventId: t.gcalEventId || null,
+    spawnedNext: Boolean(t.spawnedNext)
   };
 }
 
@@ -312,12 +329,13 @@ function navigateTo(tab) {
   document.querySelector(`.nav-item[data-tab="${tab}"]`)?.classList.add('active');
   if (window.anime) anime({ targets: panel, opacity:[0,1], translateY:[10,0], duration:280, easing:'easeOutCubic' });
   const fab = document.getElementById('fabBtn');
-  const showFab = ['tasks','notes'].includes(tab);
+  const showFab = ['tasks','notes','agenda'].includes(tab);
   fab.style.opacity = showFab ? '1' : '0';
   fab.style.transform = showFab ? 'scale(1)' : 'scale(0.7)';
   fab.style.pointerEvents = showFab ? 'all' : 'none';
   settings.activeTab = tab;
   if (tab === 'dashboard') renderDashboard();
+  if (tab === 'agenda') { renderAgenda(); gcalRefresh(); }
   if (tab === 'pomodoro') { renderPomoHistory(); updatePomoTaskSelect(); }
   saveSettings();
 }
@@ -393,6 +411,7 @@ window.toggleTagFilter = (tag) => {
 document.getElementById('fabBtn').addEventListener('click', () => {
   if (window.anime) anime({ targets:'#fabBtn', rotate:[0,90,0], duration:350, easing:'easeOutBack' });
   if (settings.activeTab === 'tasks') openTaskModal();
+  else if (settings.activeTab === 'agenda') openTaskModal(null, agendaState.date);
   else if (settings.activeTab === 'notes') openNoteModal();
 });
 
@@ -439,8 +458,15 @@ function initTagsInput(wrapId, inputId, tagsArray, onChange) {
 }
 
 // ===================== TASKS =====================
-function openTaskModal(task = null) {
+function openTaskModal(task = null, presetDate = null) {
   const isEdit = !!task;
+  document.getElementById('taskDueDateInput').value = isEdit ? (task.dueDate || '') : (presetDate || '');
+  document.getElementById('taskDueTimeInput').value = isEdit ? (task.dueTime || '') : '';
+  document.getElementById('taskDurationInput').value = String(isEdit ? (task.duration || 30) : 30);
+  document.getElementById('taskRecurrenceInput').value = isEdit ? (task.recurrence || '') : '';
+  document.getElementById('gcalPushRow').style.display = gcal.token ? 'flex' : 'none';
+  document.getElementById('taskGcalPush').checked = isEdit ? !!task.gcalEventId : false;
+  document.getElementById('taskGcalPushLabel').textContent = isEdit && task.gcalEventId ? 'Synchronisée avec Google Agenda' : 'Ajouter à Google Agenda';
   document.getElementById('taskModalTitle').innerHTML = isEdit
     ? '<i class="ph ph-pencil-simple"></i> Modifier la tâche'
     : '<i class="ph ph-sparkle"></i> Nouvelle tâche';
@@ -458,6 +484,15 @@ function openTaskModal(task = null) {
   openModal('taskModal');
   setTimeout(() => document.getElementById('taskTitleInput').focus(), 420);
 }
+
+document.querySelectorAll('#dueQuick .chip').forEach(chip => {
+  chip.addEventListener('click', () => {
+    const t = todayStr();
+    const map = { today: t, tomorrow: addDays(t, 1), nextweek: addDays(t, 7 - ((parseKey(t).getDay() + 6) % 7)), none: '' };
+    document.getElementById('taskDueDateInput').value = map[chip.dataset.due];
+    if (chip.dataset.due === 'none') document.getElementById('taskDueTimeInput').value = '';
+  });
+});
 
 document.querySelectorAll('.priority-btn').forEach(btn => {
   btn.addEventListener('click', () => {
@@ -502,8 +537,17 @@ document.getElementById('saveTaskBtn').addEventListener('click', async () => {
     subtasks: editSubtasks,
     done: existing ? existing.done : false,
     createdAt: existing ? existing.createdAt : todayStr(),
-    completedAt: existing ? existing.completedAt : null
+    completedAt: existing ? existing.completedAt : null,
+    sortOrder: existing ? existing.sortOrder : 9999,
+    dueDate: document.getElementById('taskDueDateInput').value || null,
+    dueTime: document.getElementById('taskDueTimeInput').value || null,
+    duration: parseInt(document.getElementById('taskDurationInput').value) || 30,
+    recurrence: document.getElementById('taskRecurrenceInput').value || null,
+    gcalEventId: existing ? existing.gcalEventId : null,
+    spawnedNext: existing ? !!existing.spawnedNext : false
   };
+  if (!taskData.dueDate) { taskData.dueTime = null; taskData.recurrence = null; }
+  const wantGcal = gcal.token && document.getElementById('taskGcalPush').checked;
   if (id) {
     const idx = tasks.findIndex(t => t.id === id);
     if (idx !== -1) tasks[idx] = taskData; else tasks.push(taskData);
@@ -511,7 +555,9 @@ document.getElementById('saveTaskBtn').addEventListener('click', async () => {
     tasks.push(taskData);
   }
   await dbPut('tasks', taskData);
-  buildFuseIndexes(); renderTasks(); closeModal('taskModal'); updatePomoTaskSelect();
+  buildFuseIndexes(); renderTasks(); renderAgenda(); closeModal('taskModal'); updatePomoTaskSelect();
+  if (wantGcal && taskData.dueDate) gcalPushTask(taskData);
+  else if (gcal.token && taskData.gcalEventId && (!wantGcal || !taskData.dueDate)) gcalUnlinkTask(taskData);
   showToast(id ? '<i class="ph ph-check" style="font-size:13px"></i> Tâche mise à jour' : '<i class="ph ph-party" style="font-size:13px"></i> Tâche créée !');
 });
 
@@ -521,11 +567,11 @@ document.getElementById('deleteTaskBtn').addEventListener('click', async () => {
   if (!task) return;
   tasks = tasks.filter(t => t.id !== id);
   await dbDelete('tasks', id);
-  buildFuseIndexes(); renderTasks(); closeModal('taskModal'); updatePomoTaskSelect();
+  buildFuseIndexes(); renderTasks(); renderAgenda(); closeModal('taskModal'); updatePomoTaskSelect();
   showUndoToast('<i class="ph ph-trash" style="font-size:13px"></i> Tâche supprimée', async () => {
     tasks.push(task);
     await dbPut('tasks', task);
-    buildFuseIndexes(); renderTasks(); updatePomoTaskSelect();
+    buildFuseIndexes(); renderTasks(); renderAgenda(); updatePomoTaskSelect();
     showToast('<i class="ph ph-arrow-counter-clockwise" style="font-size:13px"></i> Tâche restaurée !');
   });
 });
@@ -547,6 +593,7 @@ function getFilteredTasks(searchVal = '') {
   else if (sort === 'category') { result.sort((a,b)=>a.category.localeCompare(b.category)); }
   else if (sort === 'alpha') { result.sort((a,b)=>a.title.localeCompare(b.title)); }
   else if (sort === 'done') { result.sort((a,b)=>Number(a.done)-Number(b.done)); }
+  else if (sort === 'due') { const k = t => (t.dueDate ? t.dueDate + (t.dueTime || '99:99') : '9999'); result.sort((a,b)=>Number(a.done)-Number(b.done) || k(a).localeCompare(k(b))); }
   return result;
 }
 
@@ -573,6 +620,9 @@ function renderTasks() {
         <div class="task-meta">
           <span class="task-badge"><i class="ph-fill ${pIcons[t.priority]}" style="font-size:11px"></i> ${pLabels[t.priority]}</span>
           <span class="task-badge"><i class="ph ph-folder-simple" style="font-size:11px"></i> ${escHtml(t.category)}</span>
+          ${t.dueDate?dueBadge(t):''}
+          ${t.recurrence?`<span class="task-badge" title="Répétition"><i class="ph ph-repeat" style="font-size:11px"></i> ${RECURRENCE_LABELS[t.recurrence]}</span>`:''}
+          ${t.gcalEventId?'<span class="task-badge" title="Dans Google Agenda"><i class="ph ph-google-logo" style="font-size:11px"></i></span>':''}
           ${t.notes?'<span class="task-badge"><i class="ph ph-paperclip" style="font-size:11px"></i> Note</span>':''}
         </div>
         ${tagsHtml?`<div class="task-tags-row">${tagsHtml}</div>`:''}
@@ -643,20 +693,72 @@ window.wToggleTask = async (id, event) => {
       confetti({ particleCount:55, spread:65, origin, colors:[`hsl(${h},100%,55%)`,`hsl(${h},100%,70%)`,`hsl(${h-15},100%,60%)`], ticks:180, gravity:1.1, scalar:.9 });
     }
     showToast('<i class="ph ph-confetti" style="font-size:13px"></i> Tâche accomplie !');
+    const next = spawnNextOccurrence(task);
+    if (next) {
+      tasks.push(next);
+      await dbPut('tasks', next);
+      showToast(`<i class="ph ph-repeat" style="font-size:13px"></i> Prochaine occurrence : ${fmtDayShort(next.dueDate)}`);
+    }
   }
   await dbPut('tasks', task);
-  renderTasks(); buildFuseIndexes();
+  renderTasks(); renderAgenda(); buildFuseIndexes(); updatePomoTaskSelect();
 };
+
+const RECURRENCE_LABELS = { daily:'Quotidienne', weekdays:'Lun → ven', weekly:'Hebdo', monthly:'Mensuelle' };
+
+function nextOccurrenceDate(key, rec) {
+  if (rec === 'daily') return addDays(key, 1);
+  if (rec === 'weekly') return addDays(key, 7);
+  if (rec === 'weekdays') { let k = addDays(key, 1); while ([0,6].includes(parseKey(k).getDay())) k = addDays(k, 1); return k; }
+  if (rec === 'monthly') {
+    const d = parseKey(key), day = d.getDate();
+    const n = new Date(d.getFullYear(), d.getMonth() + 1, 1);
+    n.setDate(Math.min(day, new Date(n.getFullYear(), n.getMonth() + 1, 0).getDate()));
+    return dateKey(n);
+  }
+  return null;
+}
+
+// Quand une tâche récurrente est cochée, on crée la suivante (la tâche faite reste dans l'historique).
+// Le marqueur spawnedNext évite les doublons si on décoche puis recoche.
+function spawnNextOccurrence(task) {
+  if (!task.recurrence || !task.dueDate || task.spawnedNext) return null;
+  let nextDate = nextOccurrenceDate(task.dueDate, task.recurrence);
+  while (nextDate < todayStr()) nextDate = nextOccurrenceDate(nextDate, task.recurrence);
+  task.spawnedNext = true;
+  return {
+    ...JSON.parse(JSON.stringify(task)),
+    id: uid(), done: false, completedAt: null, createdAt: todayStr(), spawnedNext: false,
+    dueDate: nextDate, gcalEventId: null,
+    subtasks: (task.subtasks || []).map(st => ({ ...st, id: uid(), done: false }))
+  };
+}
+
+function fmtDayShort(key) {
+  return parseKey(key).toLocaleDateString('fr-FR', { weekday:'short', day:'numeric', month:'short' });
+}
+
+function dueBadge(t) {
+  const today = todayStr();
+  let label;
+  if (t.dueDate === today) label = "Aujourd'hui";
+  else if (t.dueDate === addDays(today, 1)) label = 'Demain';
+  else if (t.dueDate === addDays(today, -1)) label = 'Hier';
+  else label = fmtDayShort(t.dueDate);
+  if (t.dueTime) label += ' · ' + t.dueTime;
+  const cls = !t.done && t.dueDate < today ? ' overdue' : (t.dueDate === today ? ' today' : '');
+  return `<span class="task-badge due-badge${cls}"><i class="ph ph-calendar-blank" style="font-size:11px"></i> ${label}</span>`;
+}
 
 function updateStreak() {
   const dates = [...new Set(settings.completionDates || [])].sort().reverse();
   if (!dates.length) { settings.streak = 0; return; }
   const t = todayStr();
   if (!dates.includes(t)) { settings.streak = 0; return; }
-  let streak = 1, d = new Date(t);
+  let streak = 1, d = parseKey(t);
   for (let i=1; i<365; i++) {
     d.setDate(d.getDate()-1);
-    if (dates.includes(d.toISOString().slice(0,10))) streak++;
+    if (dates.includes(dateKey(d))) streak++;
     else break;
   }
   settings.streak = streak;
@@ -738,6 +840,7 @@ async function onPomoComplete() {
   await dbPut('sessions', session);
   if (pomo.mode === 'focus') pomo.sessionCount++;
   updateSessionDots(); renderPomoHistory();
+  speak(pomo.mode === 'focus' ? settings.voiceTextFocus : settings.voiceTextBreak);
   if (pomo.mode === 'focus' && window.confetti) confetti({ particleCount:40, spread:50, origin:{x:.5,y:.4}, ticks:150 });
   showToast(pomo.mode==='focus' ? '<i class="ph ph-star" style="font-size:13px"></i> Session terminée !' : '<i class="ph ph-coffee" style="font-size:13px"></i> Pause terminée !');
   if (pomo.mode === 'focus') { if (pomo.sessionCount%4===0) pomoSetMode('long'); else pomoSetMode('short'); }
@@ -1751,6 +1854,11 @@ function renderSettingsPanel() {
   document.getElementById('fontSizePreview').textContent = settings.fontSize + 'px';
   // Accent presets
   renderAccentPresets();
+  // Annonces vocales + Google Agenda
+  document.getElementById('voiceEnabledInput').checked = !!settings.voiceEnabled;
+  document.getElementById('voiceTextFocusInput').value = settings.voiceTextFocus;
+  document.getElementById('voiceTextBreakInput').value = settings.voiceTextBreak;
+  updateGcalUI();
 }
 
 // ===================== DASHBOARD =====================
@@ -1791,6 +1899,9 @@ function getChartColors() {
   };
 }
 
+// 'hsl(h,s%,l%)' → 'hsla(h,s%,l%,a)' (concaténer un suffixe hexa à une couleur hsl est invalide)
+function withAlpha(hsl, a) { return hsl.replace(/^hsl\((.*)\)$/, `hsla($1,${a})`); }
+
 function renderCharts() {
   const colors = getChartColors();
   const bf = { family:'DM Sans', size:11 };
@@ -1804,23 +1915,23 @@ function renderCharts() {
     data: { labels: catLabels.length?catLabels:['Aucune tâche'], datasets:[{ data:catVals.length?catVals:[1], backgroundColor:colors.palette, borderWidth:0, hoverOffset:6 }] },
     options: { responsive:true, maintainAspectRatio:true, cutout:'66%', plugins:{ legend:{ position:'bottom', labels:{ color:colors.label, font:bf, padding:12, boxWidth:10 } } }, animation:{animateScale:true,duration:800} }
   });
-  const days30 = Array.from({length:30},(_,i)=>{ const d=new Date(); d.setDate(d.getDate()-(29-i)); return d.toISOString().slice(0,10); });
+  const days30 = Array.from({length:30},(_,i)=> addDays(todayStr(), -(29-i)));
   const comp30 = days30.map(d => tasks.filter(t=>t.completedAt===d).length);
   if (chartComp) chartComp.destroy();
   const ctx2 = document.getElementById('chartCompletion').getContext('2d');
   const grad2 = ctx2.createLinearGradient(0,0,0,130);
-  grad2.addColorStop(0, colors.accent+'55'); grad2.addColorStop(1, colors.accent+'00');
+  grad2.addColorStop(0, withAlpha(colors.accent,.33)); grad2.addColorStop(1, withAlpha(colors.accent,0));
   chartComp = new Chart(ctx2, {
     type:'line',
     data: { labels:days30.map((d,i)=>i%6===0?d.slice(5):''), datasets:[{ data:comp30, borderColor:colors.accent, backgroundColor:grad2, fill:true, tension:.45, pointRadius:0, borderWidth:2 }] },
     options: { responsive:true, maintainAspectRatio:true, plugins:{legend:{display:false}}, scales:{ x:{grid:{color:colors.grid},ticks:{color:colors.label,font:bf}}, y:{grid:{color:colors.grid},ticks:{color:colors.label,font:bf},beginAtZero:true} }, animation:{duration:900} }
   });
-  const days7 = Array.from({length:7},(_,i)=>{ const d=new Date(); d.setDate(d.getDate()-(6-i)); return d.toISOString().slice(0,10); });
+  const days7 = Array.from({length:7},(_,i)=> addDays(todayStr(), -(6-i)));
   const focus7 = days7.map(d => sessions.filter(s=>s.date===d&&s.type==='focus').length);
   if (chartFocus7) chartFocus7.destroy();
   chartFocus7 = new Chart(document.getElementById('chartFocus7').getContext('2d'), {
     type:'bar',
-    data: { labels:days7.map(d=>window.dayjs?dayjs(d).format('ddd'):d.slice(5)), datasets:[{ data:focus7, backgroundColor:colors.accent+'BB', borderRadius:8, borderSkipped:false }] },
+    data: { labels:days7.map(d=>window.dayjs?dayjs(d).format('ddd'):d.slice(5)), datasets:[{ data:focus7, backgroundColor:withAlpha(colors.accent,.73), borderRadius:8, borderSkipped:false }] },
     options: { responsive:true, maintainAspectRatio:true, plugins:{legend:{display:false}}, scales:{ x:{grid:{color:colors.grid},ticks:{color:colors.label,font:bf}}, y:{grid:{color:colors.grid},ticks:{color:colors.label,font:bf},beginAtZero:true} }, animation:{delay:(ctx)=>ctx.dataIndex*60,duration:600} }
   });
   chartsInitialized = true;
@@ -1885,9 +1996,375 @@ document.addEventListener('keydown', e => {
   }
 });
 
+// =====================================================================
+// AGENDA — vues Jour / Semaine / Mois (tâches datées + Google Agenda)
+// =====================================================================
+const agendaState = { view: 'week', date: null };
+
+function weekStart(key) { const d = parseKey(key); return addDays(key, -((d.getDay() + 6) % 7)); }
+
+function agendaRange(view = agendaState.view, key = agendaState.date) {
+  if (view === 'day') return { start: key, end: addDays(key, 1) };
+  if (view === 'week') { const s = weekStart(key); return { start: s, end: addDays(s, 7) }; }
+  const first = key.slice(0, 8) + '01';
+  const s = weekStart(first);
+  return { start: s, end: addDays(s, 42) };
+}
+
+function agendaTitle() {
+  const { view, date } = agendaState;
+  const d = parseKey(date);
+  const cap = str => str.charAt(0).toUpperCase() + str.slice(1);
+  if (view === 'day') return cap(d.toLocaleDateString('fr-FR', { weekday:'long', day:'numeric', month:'long', year:'numeric' }));
+  if (view === 'month') return cap(d.toLocaleDateString('fr-FR', { month:'long', year:'numeric' }));
+  const s = parseKey(weekStart(date)), e = parseKey(addDays(weekStart(date), 6));
+  const sameMonth = s.getMonth() === e.getMonth();
+  return `${s.getDate()}${sameMonth ? '' : ' ' + s.toLocaleDateString('fr-FR', { month:'short' })} – ${e.toLocaleDateString('fr-FR', { day:'numeric', month:'short', year:'numeric' })}`;
+}
+
+function minutesOf(hhmm) { const [h, m] = hhmm.split(':').map(Number); return h * 60 + m; }
+function hhmm(mins) { mins = Math.max(0, Math.min(24 * 60 - 1, mins)); return `${String(Math.floor(mins / 60)).padStart(2,'0')}:${String(mins % 60).padStart(2,'0')}`; }
+
+// Tous les éléments (tâches + événements) d'une journée, triés : journée entière puis par heure.
+function agendaItemsFor(key) {
+  const items = [];
+  tasks.filter(t => t.dueDate === key).forEach(t => {
+    items.push({
+      kind: 'task', id: t.id, title: t.title, done: t.done, priority: t.priority,
+      allDay: !t.dueTime,
+      start: t.dueTime || null,
+      end: t.dueTime ? hhmm(minutesOf(t.dueTime) + (t.duration || 30)) : null,
+      recurrence: t.recurrence
+    });
+  });
+  gcal.events.forEach(ev => {
+    if (ev.allDay) {
+      if (ev.startKey <= key && key < ev.endKey) items.push({ kind:'event', id: ev.id, title: ev.title, allDay: true, link: ev.link });
+    } else if (ev.startKey <= key && key <= ev.endKey) {
+      const startsToday = ev.startKey === key, endsToday = ev.endKey === key;
+      items.push({
+        kind: 'event', id: ev.id, title: ev.title, link: ev.link, location: ev.location,
+        allDay: !startsToday && !endsToday,
+        start: startsToday ? ev.startTime : '00:00',
+        end: endsToday ? ev.endTime : '23:59'
+      });
+    }
+  });
+  return items.sort((a, b) => (a.allDay === b.allDay ? 0 : a.allDay ? -1 : 1) || (a.start || '').localeCompare(b.start || '') || Number(!!a.done) - Number(!!b.done));
+}
+
+function agendaItemHtml(it, compact = false) {
+  const time = it.allDay ? '' : `<span class="ag-time">${it.start}${compact ? '' : ' – ' + it.end}</span>`;
+  if (it.kind === 'task') {
+    return `<div class="ag-item ag-task ${it.priority} ${it.done ? 'done' : ''}" onclick="openTaskModal(wGetTask('${it.id}'))">
+      <span class="ag-check ${it.done ? 'checked' : ''}" onclick="event.stopPropagation();wToggleTask('${it.id}',event)">${it.done ? '<i class="ph-fill ph-check"></i>' : ''}</span>
+      ${time}<span class="ag-title">${escHtml(it.title)}</span>${it.recurrence && !compact ? '<i class="ph ph-repeat ag-icon"></i>' : ''}
+    </div>`;
+  }
+  const loc = !compact && it.location ? `<span class="ag-loc"><i class="ph ph-map-pin"></i> ${escHtml(it.location)}</span>` : '';
+  return `<a class="ag-item ag-event" href="${escHtml(it.link || '#')}" target="_blank" rel="noopener" title="Ouvrir dans Google Agenda">
+    <i class="ph ph-calendar-blank ag-icon"></i>${time}<span class="ag-title">${escHtml(it.title)}</span>${loc}
+  </a>`;
+}
+
+function renderAgenda() {
+  const body = document.getElementById('agendaBody');
+  if (!body) return;
+  if (!agendaState.date) agendaState.date = todayStr();
+  agendaState.view = settings.agendaView || 'week';
+  document.getElementById('agendaTitle').textContent = agendaTitle();
+  document.querySelectorAll('#agendaViews .view-btn').forEach(b => b.classList.toggle('active', b.dataset.view === agendaState.view));
+  updateGcalUI();
+  const today = todayStr();
+
+  if (agendaState.view === 'day') {
+    const key = agendaState.date;
+    const items = agendaItemsFor(key);
+    const overdue = key === today ? tasks.filter(t => !t.done && t.dueDate && t.dueDate < today).sort((a, b) => a.dueDate.localeCompare(b.dueDate)) : [];
+    const allDay = items.filter(i => i.allDay), timed = items.filter(i => !i.allDay);
+    let html = '';
+    if (overdue.length) {
+      html += `<div class="ag-section overdue"><div class="section-title"><i class="ph ph-warning"></i> En retard (${overdue.length})</div>
+        ${overdue.map(t => `<div class="ag-item ag-task ${t.priority}" onclick="openTaskModal(wGetTask('${t.id}'))">
+          <span class="ag-check" onclick="event.stopPropagation();wToggleTask('${t.id}',event)"></span>
+          <span class="ag-title">${escHtml(t.title)}</span><span class="ag-time">${fmtDayShort(t.dueDate)}</span>
+          <button class="ag-mini-btn" title="Reporter à aujourd'hui" onclick="event.stopPropagation();wRescheduleToday('${t.id}')"><i class="ph ph-arrow-bend-down-right"></i> Aujourd'hui</button>
+        </div>`).join('')}</div>`;
+    }
+    html += `<div class="ag-section"><div class="section-title"><i class="ph ph-sun-horizon"></i> Dans la journée</div>
+      ${allDay.length ? allDay.map(i => agendaItemHtml(i)).join('') : '<div class="ag-empty">Rien sans horaire.</div>'}</div>`;
+    html += `<div class="ag-section"><div class="section-title"><i class="ph ph-clock"></i> Horaires</div>
+      ${timed.length ? `<div class="ag-timeline">${timed.map(i => agendaItemHtml(i)).join('')}</div>` : '<div class="ag-empty">Aucun créneau planifié.</div>'}</div>`;
+    html += `<button class="btn-ghost ag-add" onclick="openTaskModal(null,'${key}')"><i class="ph ph-plus"></i> Planifier une tâche ce jour</button>`;
+    body.innerHTML = html;
+    return;
+  }
+
+  if (agendaState.view === 'week') {
+    const s = weekStart(agendaState.date);
+    body.innerHTML = `<div class="ag-week">${Array.from({ length: 7 }, (_, i) => {
+      const key = addDays(s, i), d = parseKey(key), items = agendaItemsFor(key);
+      return `<div class="ag-day ${key === today ? 'today' : ''}">
+        <div class="ag-day-head" onclick="wAgendaGoDay('${key}')">
+          <span class="ag-dow">${d.toLocaleDateString('fr-FR', { weekday:'short' })}</span>
+          <span class="ag-dnum">${d.getDate()}</span>
+          <button class="ag-mini-btn" title="Ajouter une tâche" onclick="event.stopPropagation();openTaskModal(null,'${key}')"><i class="ph ph-plus"></i></button>
+        </div>
+        <div class="ag-day-body">${items.length ? items.map(it => agendaItemHtml(it, true)).join('') : '<div class="ag-empty">—</div>'}</div>
+      </div>`;
+    }).join('')}</div>`;
+    return;
+  }
+
+  // month
+  const { start } = agendaRange('month');
+  const month = agendaState.date.slice(0, 7);
+  const dows = Array.from({ length: 7 }, (_, i) => parseKey(addDays(start, i)).toLocaleDateString('fr-FR', { weekday:'short' }));
+  body.innerHTML = `<div class="ag-month">
+    ${dows.map(d => `<div class="ag-month-dow">${d}</div>`).join('')}
+    ${Array.from({ length: 42 }, (_, i) => {
+      const key = addDays(start, i), items = agendaItemsFor(key);
+      const shown = items.slice(0, 3);
+      return `<div class="ag-cell ${key.slice(0, 7) !== month ? 'other' : ''} ${key === today ? 'today' : ''}" onclick="wAgendaGoDay('${key}')">
+        <div class="ag-cell-num">${parseKey(key).getDate()}</div>
+        ${shown.map(it => `<div class="ag-chip ${it.kind} ${it.done ? 'done' : ''} ${it.priority || ''}">${it.allDay ? '' : it.start + ' '}${escHtml(it.title)}</div>`).join('')}
+        ${items.length > 3 ? `<div class="ag-more">+${items.length - 3}</div>` : ''}
+      </div>`;
+    }).join('')}
+  </div>`;
+}
+
+function agendaShift(dir) {
+  const { view, date } = agendaState;
+  if (view === 'day') agendaState.date = addDays(date, dir);
+  else if (view === 'week') agendaState.date = addDays(date, 7 * dir);
+  else { const d = parseKey(date); agendaState.date = dateKey(new Date(d.getFullYear(), d.getMonth() + dir, 1)); }
+  renderAgenda(); gcalRefresh();
+}
+
+window.wAgendaGoDay = key => { agendaState.date = key; settings.agendaView = 'day'; saveSettings(); renderAgenda(); gcalRefresh(); };
+window.wRescheduleToday = async id => {
+  const t = tasks.find(x => x.id === id); if (!t) return;
+  t.dueDate = todayStr();
+  await dbPut('tasks', t);
+  renderAgenda(); renderTasks();
+  if (t.gcalEventId && gcal.token) gcalPushTask(t);
+  showToast('<i class="ph ph-arrow-bend-down-right" style="font-size:13px"></i> Reportée à aujourd\'hui');
+};
+
+document.getElementById('agendaPrevBtn').addEventListener('click', () => agendaShift(-1));
+document.getElementById('agendaNextBtn').addEventListener('click', () => agendaShift(1));
+document.getElementById('agendaTodayBtn').addEventListener('click', () => { agendaState.date = todayStr(); renderAgenda(); gcalRefresh(); });
+document.querySelectorAll('#agendaViews .view-btn').forEach(b => b.addEventListener('click', () => {
+  settings.agendaView = b.dataset.view; saveSettings(); renderAgenda(); gcalRefresh();
+}));
+
+// =====================================================================
+// GOOGLE AGENDA — lecture des événements + envoi des tâches datées
+// Réutilise le Client ID OAuth de la sync Drive (GIS token client).
+// Le jeton (valable ~1 h) est gardé en localStorage avec son expiration.
+// =====================================================================
+const GCAL_SCOPE = 'https://www.googleapis.com/auth/calendar.events';
+const GCAL_API = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
+const LS_GCAL = 'zenith_gcal';
+const gcal = { token: null, expiresAt: 0, wanted: false, events: [], rangeKey: null, loading: false, error: null };
+
+(function restoreGcal() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(LS_GCAL) || '{}');
+    gcal.wanted = !!saved.wanted;
+    if (saved.token && saved.expiresAt > Date.now() + 60000) { gcal.token = saved.token; gcal.expiresAt = saved.expiresAt; }
+    if (Array.isArray(saved.events)) { gcal.events = saved.events; gcal.rangeKey = null; }
+  } catch (e) {}
+})();
+function persistGcal() {
+  try { localStorage.setItem(LS_GCAL, JSON.stringify({ wanted: gcal.wanted, token: gcal.token, expiresAt: gcal.expiresAt, events: gcal.events })); } catch (e) {}
+}
+
+function gcalConnect() {
+  if (!GDRIVE.CLIENT_ID) {
+    showToast('<i class="ph ph-warning"></i> Renseigne d\'abord ton Client ID OAuth');
+    renderSettingsPanel(); openModal('settingsModal'); openSyncConfigModal();
+    return;
+  }
+  if (!window.google?.accounts?.oauth2) { loadGoogleScripts(); showToast('Chargement Google…'); setTimeout(gcalConnect, 1200); return; }
+  const client = google.accounts.oauth2.initTokenClient({
+    client_id: GDRIVE.CLIENT_ID,
+    scope: GCAL_SCOPE,
+    callback: resp => {
+      if (resp.error) { gcal.error = resp.error; updateGcalUI(); showToast('<i class="ph ph-x-circle"></i> Connexion Google Agenda refusée'); return; }
+      gcal.token = resp.access_token;
+      gcal.expiresAt = Date.now() + (Number(resp.expires_in) || 3600) * 1000;
+      gcal.wanted = true; gcal.error = null; gcal.rangeKey = null;
+      persistGcal(); updateGcalUI();
+      showToast('<i class="ph ph-check-circle"></i> Google Agenda connecté !');
+      gcalRefresh(true);
+    }
+  });
+  client.requestAccessToken({ prompt: gcal.wanted ? '' : 'consent' });
+}
+
+function gcalDisconnect() {
+  if (gcal.token) window.google?.accounts?.oauth2?.revoke?.(gcal.token, () => {});
+  gcal.token = null; gcal.expiresAt = 0; gcal.wanted = false; gcal.events = []; gcal.rangeKey = null;
+  persistGcal(); renderAgenda();
+  showToast('<i class="ph ph-sign-out"></i> Google Agenda déconnecté');
+}
+
+async function gcalFetch(method, url, body) {
+  if (!gcal.token || gcal.expiresAt < Date.now()) { gcal.token = null; persistGcal(); updateGcalUI(); throw new Error('expired'); }
+  const r = await fetch(url, {
+    method,
+    headers: { Authorization: 'Bearer ' + gcal.token, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  if (r.status === 401) { gcal.token = null; persistGcal(); updateGcalUI(); throw new Error('expired'); }
+  return r;
+}
+
+function mapGcalEvent(ev) {
+  const allDay = !!ev.start?.date;
+  if (allDay) return { id: ev.id, title: ev.summary || '(Sans titre)', allDay, startKey: ev.start.date, endKey: ev.end?.date || addDays(ev.start.date, 1), link: ev.htmlLink, location: ev.location || '' };
+  const s = new Date(ev.start.dateTime), e = new Date(ev.end?.dateTime || ev.start.dateTime);
+  const t = d => `${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
+  return { id: ev.id, title: ev.summary || '(Sans titre)', allDay, startKey: dateKey(s), endKey: dateKey(e), startTime: t(s), endTime: t(e), link: ev.htmlLink, location: ev.location || '' };
+}
+
+async function gcalRefresh(force = false) {
+  if (!gcal.token || gcal.loading) return;
+  if (!agendaState.date) agendaState.date = todayStr();
+  // On charge toujours au moins le mois affiché (évite un appel à chaque changement de jour/semaine)
+  const r = agendaRange('month');
+  const wk = agendaRange(agendaState.view);
+  const start = wk.start < r.start ? wk.start : r.start, end = wk.end > r.end ? wk.end : r.end;
+  const rangeKey = start + '_' + end;
+  if (!force && rangeKey === gcal.rangeKey) return;
+  gcal.loading = true; updateGcalUI();
+  try {
+    const params = new URLSearchParams({
+      timeMin: parseKey(start).toISOString(), timeMax: parseKey(end).toISOString(),
+      singleEvents: 'true', orderBy: 'startTime', maxResults: '500'
+    });
+    const resp = await gcalFetch('GET', `${GCAL_API}?${params}`);
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    const json = await resp.json();
+    // Les événements créés depuis nos tâches sont déjà affichés comme tâches : on les masque.
+    gcal.events = (json.items || []).filter(ev => ev.status !== 'cancelled' && !ev.extendedProperties?.private?.zenithTaskId).map(mapGcalEvent);
+    gcal.rangeKey = rangeKey; gcal.error = null;
+    persistGcal();
+  } catch (e) {
+    gcal.error = e.message === 'expired' ? null : e.message;
+    if (e.message !== 'expired') showToast('<i class="ph ph-x-circle"></i> Google Agenda : ' + escHtml(e.message));
+  } finally {
+    gcal.loading = false; renderAgenda();
+  }
+}
+
+function taskToGcalEvent(task) {
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const ev = {
+    summary: task.title,
+    description: task.notes || '',
+    extendedProperties: { private: { zenithTaskId: task.id } }
+  };
+  if (task.dueTime) {
+    const endMin = minutesOf(task.dueTime) + (task.duration || 30);
+    const endKey = endMin >= 1440 ? addDays(task.dueDate, 1) : task.dueDate;
+    ev.start = { dateTime: `${task.dueDate}T${task.dueTime}:00`, timeZone: tz };
+    ev.end = { dateTime: `${endKey}T${hhmm(endMin % 1440)}:00`, timeZone: tz };
+  } else {
+    ev.start = { date: task.dueDate };
+    ev.end = { date: addDays(task.dueDate, 1) };
+  }
+  if (task.recurrence) {
+    const rule = { daily: 'FREQ=DAILY', weekdays: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', weekly: 'FREQ=WEEKLY', monthly: 'FREQ=MONTHLY' }[task.recurrence];
+    // Une seule occurrence côté Google : la répétition est gérée par l'app (nouvelle tâche à chaque complétion).
+    if (rule) ev.description = (ev.description ? ev.description + '\n\n' : '') + 'Tâche récurrente (Zenith) : ' + RECURRENCE_LABELS[task.recurrence];
+  }
+  return ev;
+}
+
+async function gcalPushTask(task) {
+  try {
+    const body = taskToGcalEvent(task);
+    let resp;
+    if (task.gcalEventId) {
+      resp = await gcalFetch('PATCH', `${GCAL_API}/${encodeURIComponent(task.gcalEventId)}`, body);
+      if (resp.status === 404 || resp.status === 410) resp = null;
+    }
+    if (!resp) resp = await gcalFetch('POST', GCAL_API, body);
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    const json = await resp.json();
+    task.gcalEventId = json.id;
+    await dbPut('tasks', task);
+    renderTasks();
+    showToast('<i class="ph ph-calendar-check"></i> Envoyée dans Google Agenda');
+  } catch (e) {
+    showToast(e.message === 'expired' ? '<i class="ph ph-warning"></i> Reconnecte Google Agenda' : '<i class="ph ph-x-circle"></i> Envoi Google Agenda échoué');
+  }
+}
+
+async function gcalUnlinkTask(task) {
+  try {
+    const resp = await gcalFetch('DELETE', `${GCAL_API}/${encodeURIComponent(task.gcalEventId)}`);
+    if (!resp.ok && resp.status !== 404 && resp.status !== 410) throw new Error('HTTP ' + resp.status);
+    task.gcalEventId = null;
+    await dbPut('tasks', task);
+    renderTasks();
+    showToast('<i class="ph ph-calendar-x"></i> Retirée de Google Agenda');
+  } catch (e) {
+    showToast('<i class="ph ph-x-circle"></i> Impossible de retirer l\'événement Google');
+  }
+}
+
+function updateGcalUI() {
+  const on = !!gcal.token;
+  const label = document.getElementById('gcalBtnLabel');
+  const btn = document.getElementById('gcalBtn');
+  if (label && btn) {
+    label.textContent = gcal.loading ? 'Synchro…' : on ? 'Actualiser' : gcal.wanted ? 'Reconnecter Google' : 'Google Agenda';
+    btn.classList.toggle('connected', on);
+    btn.querySelector('i').className = 'ph ' + (gcal.loading ? 'ph-circle-notch spin' : on ? 'ph-arrows-clockwise' : 'ph-google-logo');
+  }
+  const dot = document.getElementById('gcalDot'), txt = document.getElementById('gcalStatusText');
+  if (dot && txt) {
+    dot.className = 'sync-dot' + (on ? ' connected' : gcal.error ? ' error' : '');
+    txt.textContent = on ? `Connecté · ${gcal.events.length} événement${gcal.events.length > 1 ? 's' : ''} chargé${gcal.events.length > 1 ? 's' : ''}`
+      : gcal.wanted ? 'Session expirée, reconnecte-toi' : 'Non connecté';
+  }
+  document.getElementById('gcalConnectBtn')?.style.setProperty('display', on ? 'none' : 'flex');
+  document.getElementById('gcalDisconnectBtn')?.style.setProperty('display', on || gcal.wanted ? 'flex' : 'none');
+}
+
+document.getElementById('gcalBtn').addEventListener('click', () => gcal.token ? gcalRefresh(true) : gcalConnect());
+document.getElementById('gcalConnectBtn').addEventListener('click', gcalConnect);
+document.getElementById('gcalDisconnectBtn').addEventListener('click', gcalDisconnect);
+
+// =====================================================================
+// ANNONCES VOCALES (idée reprise de Chronorganizer)
+// =====================================================================
+function speak(text) {
+  if (!settings.voiceEnabled || !text || !('speechSynthesis' in window)) return;
+  try {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'fr-FR';
+    const fr = speechSynthesis.getVoices().find(v => v.lang?.startsWith('fr'));
+    if (fr) u.voice = fr;
+    speechSynthesis.speak(u);
+  } catch (e) {}
+}
+document.getElementById('voiceEnabledInput').addEventListener('change', e => { settings.voiceEnabled = e.target.checked; saveSettings(); });
+document.getElementById('voiceTextFocusInput').addEventListener('change', e => { settings.voiceTextFocus = e.target.value.trim() || DEFAULT_SETTINGS.voiceTextFocus; saveSettings(); });
+document.getElementById('voiceTextBreakInput').addEventListener('change', e => { settings.voiceTextBreak = e.target.value.trim() || DEFAULT_SETTINGS.voiceTextBreak; saveSettings(); });
+document.getElementById('voiceTestBtn').addEventListener('click', () => {
+  const was = settings.voiceEnabled; settings.voiceEnabled = true; speak(settings.voiceTextFocus); settings.voiceEnabled = was;
+});
+
 // ===================== RENDER ALL =====================
 function renderAll() {
   renderTasks();
+  renderAgenda();
   renderNotes();
   renderDashboard();
   renderPomoHistory();

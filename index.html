@@ -141,6 +141,27 @@ if ("serviceWorker" in navigator) {
       <div class="chart-card"><div class="chart-title"><i class="ph ph-chart-bar"></i> Sessions focus 7 jours</div><canvas id="chartFocus7" height="155"></canvas></div>
     </div>
 
+    <!-- AGENDA -->
+    <div class="tab-panel" id="panel-agenda">
+      <div class="agenda-toolbar">
+        <div class="agenda-nav">
+          <button class="icon-btn" id="agendaPrevBtn" aria-label="Précédent"><i class="ph ph-caret-left"></i></button>
+          <button class="btn-ghost agenda-today-btn" id="agendaTodayBtn">Aujourd'hui</button>
+          <button class="icon-btn" id="agendaNextBtn" aria-label="Suivant"><i class="ph ph-caret-right"></i></button>
+          <h2 class="agenda-title" id="agendaTitle"></h2>
+        </div>
+        <div class="agenda-actions">
+          <div class="view-toggle agenda-views" id="agendaViews">
+            <button class="view-btn" data-view="day">Jour</button>
+            <button class="view-btn" data-view="week">Semaine</button>
+            <button class="view-btn" data-view="month">Mois</button>
+          </div>
+          <button class="btn-ghost agenda-gcal-btn" id="gcalBtn" title="Google Agenda"><i class="ph ph-google-logo"></i> <span id="gcalBtnLabel">Google Agenda</span></button>
+        </div>
+      </div>
+      <div id="agendaBody"></div>
+    </div>
+
     <!-- TASKS -->
     <div class="tab-panel active" id="panel-tasks">
       <div class="search-bar">
@@ -150,6 +171,7 @@ if ("serviceWorker" in navigator) {
       </div>
       <div class="chips-row" id="sortChips">
         <span class="chip active" data-sort="manual"><i class="ph ph-hand-grabbing" style="font-size:12px"></i> Manuel</span>
+        <span class="chip" data-sort="due"><i class="ph ph-calendar-blank" style="font-size:12px"></i> Échéance</span>
         <span class="chip" data-sort="priority"><i class="ph ph-fire-simple" style="font-size:12px"></i> Priorité</span>
         <span class="chip" data-sort="category"><i class="ph ph-folder-simple" style="font-size:12px"></i> Catégorie</span>
         <span class="chip" data-sort="alpha"><i class="ph ph-sort-ascending" style="font-size:12px"></i> Alpha</span>
@@ -239,6 +261,7 @@ if ("serviceWorker" in navigator) {
 
   <!-- BOTTOM NAV -->
   <nav class="bottom-nav">
+    <button class="nav-item" data-tab="agenda"><div class="nav-icon-wrap"><div class="nav-pill"></div><i class="ph-fill ph-calendar-blank nav-icon"></i></div><span class="nav-label">Agenda</span></button>
     <button class="nav-item active" data-tab="tasks"><div class="nav-icon-wrap"><div class="nav-pill"></div><i class="ph-fill ph-check-square nav-icon"></i></div><span class="nav-label">Tâches</span></button>
     <button class="nav-item" data-tab="pomodoro"><div class="nav-icon-wrap"><div class="nav-pill"></div><i class="ph-fill ph-timer nav-icon"></i></div><span class="nav-label">Focus</span></button>
     <button class="nav-item" data-tab="notes"><div class="nav-icon-wrap"><div class="nav-pill"></div><i class="ph-fill ph-note-pencil nav-icon"></i></div><span class="nav-label">Notes</span></button>
@@ -298,6 +321,36 @@ if ("serviceWorker" in navigator) {
           <option value="Autre">📌 Autre</option>
         </select>
       </div>
+      <div class="input-group">
+        <label class="input-label"><i class="ph ph-calendar-blank"></i> Échéance</label>
+        <div class="due-row">
+          <input type="date" class="input" id="taskDueDateInput">
+          <input type="time" class="input" id="taskDueTimeInput" step="300">
+          <select class="input" id="taskDurationInput" title="Durée">
+            <option value="15">15 min</option><option value="30" selected>30 min</option><option value="45">45 min</option>
+            <option value="60">1 h</option><option value="90">1 h 30</option><option value="120">2 h</option><option value="180">3 h</option>
+          </select>
+        </div>
+        <div class="due-quick" id="dueQuick">
+          <span class="chip" data-due="today">Aujourd'hui</span>
+          <span class="chip" data-due="tomorrow">Demain</span>
+          <span class="chip" data-due="nextweek">Semaine pro.</span>
+          <span class="chip" data-due="none">Sans date</span>
+        </div>
+      </div>
+      <div class="input-group">
+        <label class="input-label"><i class="ph ph-repeat"></i> Répétition</label>
+        <select class="input" id="taskRecurrenceInput">
+          <option value="">Aucune</option>
+          <option value="daily">Tous les jours</option>
+          <option value="weekdays">Jours de semaine (lun → ven)</option>
+          <option value="weekly">Toutes les semaines</option>
+          <option value="monthly">Tous les mois</option>
+        </select>
+      </div>
+      <label class="gcal-push-row" id="gcalPushRow" style="display:none">
+        <input type="checkbox" id="taskGcalPush"> <i class="ph ph-google-logo"></i> <span id="taskGcalPushLabel">Ajouter à Google Agenda</span>
+      </label>
       <div class="input-group">
         <label class="input-label"><i class="ph ph-tag"></i> Tags</label>
         <div class="tags-input-wrap" id="taskTagsWrap">
@@ -418,6 +471,23 @@ if ("serviceWorker" in navigator) {
         </div>
       </div>
 
+      <!-- Voice announcements (repris de Chronorganizer) -->
+      <div class="settings-section">
+        <div class="settings-section-title"><i class="ph ph-speaker-high" style="font-size:13px"></i> Annonces vocales</div>
+        <label class="settings-toggle-row">
+          <input type="checkbox" id="voiceEnabledInput"> Annoncer la fin des sessions Pomodoro
+        </label>
+        <div class="input-group" style="margin-top:10px">
+          <label class="input-label">Fin du focus</label>
+          <input type="text" class="input" id="voiceTextFocusInput">
+        </div>
+        <div class="input-group">
+          <label class="input-label">Fin de la pause</label>
+          <input type="text" class="input" id="voiceTextBreakInput">
+        </div>
+        <button class="btn-ghost" id="voiceTestBtn" style="font-size:.8rem;padding:7px 12px"><i class="ph ph-play"></i> Tester</button>
+      </div>
+
       <!-- Font size -->
       <div class="settings-section">
         <div class="settings-section-title"><i class="ph ph-text-t" style="font-size:13px"></i> Taille du texte</div>
@@ -458,6 +528,27 @@ if ("serviceWorker" in navigator) {
         </div>
         <div style="margin-top:8px;font-size:.7rem;color:var(--text-3);line-height:1.6">
           Les données sont sauvegardées dans un fichier <code style="background:var(--surface);padding:1px 4px;border-radius:3px">zenith-sync.json</code> sur ton Google Drive.
+        </div>
+      </div>
+
+      <!-- Google Agenda -->
+      <div class="settings-section">
+        <div class="settings-section-title"><i class="ph ph-calendar-blank" style="font-size:13px"></i> Google Agenda</div>
+        <div class="sync-status-bar">
+          <span class="sync-dot" id="gcalDot"></span>
+          <span id="gcalStatusText">Non connecté</span>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px">
+          <button class="btn-ghost full-width" id="gcalConnectBtn" style="justify-content:flex-start;gap:10px">
+            <i class="ph ph-google-logo" style="font-size:18px"></i> Connecter Google Agenda
+          </button>
+          <button class="btn-danger" id="gcalDisconnectBtn" style="display:none;width:100%;justify-content:center">
+            <i class="ph ph-sign-out" style="font-size:14px"></i> Déconnecter Google Agenda
+          </button>
+        </div>
+        <div style="margin-top:8px;font-size:.7rem;color:var(--text-3);line-height:1.6">
+          Utilise le même Client ID OAuth que la sync Drive. Active aussi l'<b>API Google Calendar</b> dans la console Google Cloud.
+          Les événements de ton agenda principal s'affichent dans l'onglet Agenda, et tu peux y envoyer tes tâches datées.
         </div>
       </div>
 
