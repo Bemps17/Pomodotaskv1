@@ -1,0 +1,12 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Zenith</string>
+    <string name="title_activity_main">Zenith</string>
+    <string name="package_name">fr.bemps.zenith</string>
+    <string name="custom_url_scheme">fr.bemps.zenith</string>
+    <string name="shortcut_new_task_short">Nouvelle tâche</string>
+    <string name="shortcut_new_task_long">Ajouter une tâche</string>
+    <string name="shortcut_agenda_short">Agenda</string>
+    <string name="shortcut_agenda_long">Ouvrir l\'agenda</string>
+    <string name="process_text_label">Ajouter à Zenith</string>
+</resources>

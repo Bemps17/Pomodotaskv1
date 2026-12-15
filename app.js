@@ -10,6 +10,12 @@ const DB_VERSION = 1;
 const LS_SETTINGS = 'zenith_v3_settings';
 const RING_C = 2 * Math.PI * 96; // ≈603.2
 
+// App Android (Capacitor) : les plugins natifs sont exposés par window.Capacitor.Plugins.
+const IS_NATIVE = !!window.Capacitor?.isNativePlatform?.();
+const NativePlugins = window.Capacitor?.Plugins || {};
+// Sur Android, l'onglet Agenda lit l'agenda du téléphone (qui inclut les agendas Google synchronisés).
+const PHONE_CAL = IS_NATIVE && !!NativePlugins.CapacitorCalendar;
+
 const ACCENT_PRESETS = [
   { dark: [26,100,50],  light: [262,84,50] },  // Orange / Violet
   { dark: [194,100,40], light: [188,90,35] },  // Cyan
@@ -280,6 +286,8 @@ function normalizeTask(t) {
     duration: Number(t.duration) > 0 ? Number(t.duration) : 30,
     recurrence: ['daily','weekdays','weekly','monthly'].includes(t.recurrence) ? t.recurrence : null,
     gcalEventId: t.gcalEventId || null,
+    phoneEventId: t.phoneEventId || null,
+    gtaskId: t.gtaskId || null,
     spawnedNext: Boolean(t.spawnedNext)
   };
 }
@@ -464,9 +472,9 @@ function openTaskModal(task = null, presetDate = null) {
   document.getElementById('taskDueTimeInput').value = isEdit ? (task.dueTime || '') : '';
   document.getElementById('taskDurationInput').value = String(isEdit ? (task.duration || 30) : 30);
   document.getElementById('taskRecurrenceInput').value = isEdit ? (task.recurrence || '') : '';
-  document.getElementById('gcalPushRow').style.display = gcal.token ? 'flex' : 'none';
-  document.getElementById('taskGcalPush').checked = isEdit ? !!task.gcalEventId : false;
-  document.getElementById('taskGcalPushLabel').textContent = isEdit && task.gcalEventId ? 'Synchronisée avec Google Agenda' : 'Ajouter à Google Agenda';
+  document.getElementById('gcalPushRow').style.display = calOn() ? 'flex' : 'none';
+  document.getElementById('taskGcalPush').checked = isEdit ? !!linkedEventId(task) : false;
+  document.getElementById('taskGcalPushLabel').textContent = isEdit && linkedEventId(task) ? `Synchronisée avec ${CAL_NAME}` : `Ajouter à ${CAL_NAME}`;
   document.getElementById('taskModalTitle').innerHTML = isEdit
     ? '<i class="ph ph-pencil-simple"></i> Modifier la tâche'
     : '<i class="ph ph-sparkle"></i> Nouvelle tâche';
@@ -544,10 +552,12 @@ document.getElementById('saveTaskBtn').addEventListener('click', async () => {
     duration: parseInt(document.getElementById('taskDurationInput').value) || 30,
     recurrence: document.getElementById('taskRecurrenceInput').value || null,
     gcalEventId: existing ? existing.gcalEventId : null,
+    phoneEventId: existing ? existing.phoneEventId : null,
+    gtaskId: existing ? existing.gtaskId : null,
     spawnedNext: existing ? !!existing.spawnedNext : false
   };
   if (!taskData.dueDate) { taskData.dueTime = null; taskData.recurrence = null; }
-  const wantGcal = gcal.token && document.getElementById('taskGcalPush').checked;
+  const wantGcal = calOn() && document.getElementById('taskGcalPush').checked;
   if (id) {
     const idx = tasks.findIndex(t => t.id === id);
     if (idx !== -1) tasks[idx] = taskData; else tasks.push(taskData);
@@ -557,7 +567,7 @@ document.getElementById('saveTaskBtn').addEventListener('click', async () => {
   await dbPut('tasks', taskData);
   buildFuseIndexes(); renderTasks(); renderAgenda(); closeModal('taskModal'); updatePomoTaskSelect();
   if (wantGcal && taskData.dueDate) gcalPushTask(taskData);
-  else if (gcal.token && taskData.gcalEventId && (!wantGcal || !taskData.dueDate)) gcalUnlinkTask(taskData);
+  else if (calOn() && linkedEventId(taskData) && (!wantGcal || !taskData.dueDate)) gcalUnlinkTask(taskData);
   showToast(id ? '<i class="ph ph-check" style="font-size:13px"></i> Tâche mise à jour' : '<i class="ph ph-party" style="font-size:13px"></i> Tâche créée !');
 });
 
@@ -622,7 +632,7 @@ function renderTasks() {
           <span class="task-badge"><i class="ph ph-folder-simple" style="font-size:11px"></i> ${escHtml(t.category)}</span>
           ${t.dueDate?dueBadge(t):''}
           ${t.recurrence?`<span class="task-badge" title="Répétition"><i class="ph ph-repeat" style="font-size:11px"></i> ${RECURRENCE_LABELS[t.recurrence]}</span>`:''}
-          ${t.gcalEventId?'<span class="task-badge" title="Dans Google Agenda"><i class="ph ph-google-logo" style="font-size:11px"></i></span>':''}
+          ${linkedEventId(t)?`<span class="task-badge" title="Dans ${CAL_NAME}"><i class="ph ${PHONE_CAL ? 'ph-calendar-check' : 'ph-google-logo'}" style="font-size:11px"></i></span>`:''}
           ${t.notes?'<span class="task-badge"><i class="ph ph-paperclip" style="font-size:11px"></i> Note</span>':''}
         </div>
         ${tagsHtml?`<div class="task-tags-row">${tagsHtml}</div>`:''}
@@ -729,7 +739,7 @@ function spawnNextOccurrence(task) {
   return {
     ...JSON.parse(JSON.stringify(task)),
     id: uid(), done: false, completedAt: null, createdAt: todayStr(), spawnedNext: false,
-    dueDate: nextDate, gcalEventId: null,
+    dueDate: nextDate, gcalEventId: null, phoneEventId: null, gtaskId: null,
     subtasks: (task.subtasks || []).map(st => ({ ...st, id: uid(), done: false }))
   };
 }
@@ -2039,11 +2049,11 @@ function agendaItemsFor(key) {
   });
   gcal.events.forEach(ev => {
     if (ev.allDay) {
-      if (ev.startKey <= key && key < ev.endKey) items.push({ kind:'event', id: ev.id, title: ev.title, allDay: true, link: ev.link });
+      if (ev.startKey <= key && key < ev.endKey) items.push({ kind:'event', id: ev.id, title: ev.title, allDay: true, link: ev.link, startMs: ev.startMs });
     } else if (ev.startKey <= key && key <= ev.endKey) {
       const startsToday = ev.startKey === key, endsToday = ev.endKey === key;
       items.push({
-        kind: 'event', id: ev.id, title: ev.title, link: ev.link, location: ev.location,
+        kind: 'event', id: ev.id, title: ev.title, link: ev.link, location: ev.location, startMs: ev.startMs,
         allDay: !startsToday && !endsToday,
         start: startsToday ? ev.startTime : '00:00',
         end: endsToday ? ev.endTime : '23:59'
@@ -2062,6 +2072,12 @@ function agendaItemHtml(it, compact = false) {
     </div>`;
   }
   const loc = !compact && it.location ? `<span class="ag-loc"><i class="ph ph-map-pin"></i> ${escHtml(it.location)}</span>` : '';
+  if (!it.link) {
+    // Agenda du téléphone : un appui ouvre l'app Agenda au bon jour
+    return `<div class="ag-item ag-event" onclick="wOpenPhoneCal(${Number(it.startMs) || 0})" title="Ouvrir dans l'agenda">
+      <i class="ph ph-calendar-blank ag-icon"></i>${time}<span class="ag-title">${escHtml(it.title)}</span>${loc}
+    </div>`;
+  }
   return `<a class="ag-item ag-event" href="${escHtml(it.link || '#')}" target="_blank" rel="noopener" title="Ouvrir dans Google Agenda">
     <i class="ph ph-calendar-blank ag-icon"></i>${time}<span class="ag-title">${escHtml(it.title)}</span>${loc}
   </a>`;
@@ -2148,7 +2164,7 @@ window.wRescheduleToday = async id => {
   t.dueDate = todayStr();
   await dbPut('tasks', t);
   renderAgenda(); renderTasks();
-  if (t.gcalEventId && gcal.token) gcalPushTask(t);
+  if (linkedEventId(t) && calOn()) gcalPushTask(t);
   showToast('<i class="ph ph-arrow-bend-down-right" style="font-size:13px"></i> Reportée à aujourd\'hui');
 };
 
@@ -2160,14 +2176,18 @@ document.querySelectorAll('#agendaViews .view-btn').forEach(b => b.addEventListe
 }));
 
 // =====================================================================
-// GOOGLE AGENDA — lecture des événements + envoi des tâches datées
-// Réutilise le Client ID OAuth de la sync Drive (GIS token client).
-// Le jeton (valable ~1 h) est gardé en localStorage avec son expiration.
+// AGENDA EXTERNE — deux sources possibles :
+//  • PWA (navigateur) : Google Agenda via l'API web (jeton GIS, ~1 h).
+//  • App Android : agenda local du téléphone (CalendarContract via le plugin
+//    @ebarooni/capacitor-calendar). Il contient déjà les agendas Google du compte,
+//    donc les événements créés par Gemini y apparaissent sans connexion OAuth.
+// Le reste de l'app passe par calOn(), linkedEventId(), gcalRefresh(), gcalPushTask()…
 // =====================================================================
 const GCAL_SCOPE = 'https://www.googleapis.com/auth/calendar.events';
 const GCAL_API = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
 const LS_GCAL = 'zenith_gcal';
-const gcal = { token: null, expiresAt: 0, wanted: false, events: [], rangeKey: null, loading: false, error: null };
+const CAL_NAME = PHONE_CAL ? "l'agenda du téléphone" : 'Google Agenda';
+const gcal = { token: null, expiresAt: 0, wanted: false, events: [], rangeKey: null, loading: false, error: null, phoneGranted: false };
 
 (function restoreGcal() {
   try {
@@ -2181,34 +2201,52 @@ function persistGcal() {
   try { localStorage.setItem(LS_GCAL, JSON.stringify({ wanted: gcal.wanted, token: gcal.token, expiresAt: gcal.expiresAt, events: gcal.events })); } catch (e) {}
 }
 
-function gcalConnect() {
+/** L'agenda externe est-il utilisable maintenant ? */
+function calOn() { return PHONE_CAL ? gcal.phoneGranted : !!gcal.token; }
+/** Identifiant de l'événement lié à la tâche, pour la source d'agenda active. */
+function linkedEventId(t) { return PHONE_CAL ? t.phoneEventId : t.gcalEventId; }
+function setLinkedEventId(t, id) { if (PHONE_CAL) t.phoneEventId = id; else t.gcalEventId = id; }
+
+function gcalConnect() { return PHONE_CAL ? phoneCalConnect() : googleCalConnect(); }
+function gcalRefresh(force = false) { return PHONE_CAL ? phoneCalRefresh(force) : googleCalRefresh(force); }
+
+function gcalDisconnect() {
+  if (!PHONE_CAL && gcal.token) window.google?.accounts?.oauth2?.revoke?.(gcal.token, () => {});
+  gcal.token = null; gcal.expiresAt = 0; gcal.wanted = false; gcal.events = []; gcal.rangeKey = null; gcal.phoneGranted = false;
+  persistGcal(); renderAgenda();
+  showToast(`<i class="ph ph-sign-out"></i> ${PHONE_CAL ? 'Agenda du téléphone masqué' : 'Google Agenda déconnecté'}`);
+}
+
+// Plage chargée : toujours au moins le mois affiché (évite un appel à chaque changement de jour/semaine)
+function calLoadRange() {
+  if (!agendaState.date) agendaState.date = todayStr();
+  const r = agendaRange('month');
+  const wk = agendaRange(agendaState.view);
+  const start = wk.start < r.start ? wk.start : r.start, end = wk.end > r.end ? wk.end : r.end;
+  return { start, end, rangeKey: start + '_' + end };
+}
+
+function hhmmOf(d) { return `${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`; }
+
+// ── Google Agenda (API web) ───────────────────────────────────────────
+async function googleCalConnect() {
   if (!GDRIVE.CLIENT_ID) {
     showToast('<i class="ph ph-warning"></i> Renseigne d\'abord ton Client ID OAuth');
     renderSettingsPanel(); openModal('settingsModal'); openSyncConfigModal();
     return;
   }
-  if (!window.google?.accounts?.oauth2) { loadGoogleScripts(); showToast('Chargement Google…'); setTimeout(gcalConnect, 1200); return; }
-  const client = google.accounts.oauth2.initTokenClient({
-    client_id: GDRIVE.CLIENT_ID,
-    scope: GCAL_SCOPE,
-    callback: resp => {
-      if (resp.error) { gcal.error = resp.error; updateGcalUI(); showToast('<i class="ph ph-x-circle"></i> Connexion Google Agenda refusée'); return; }
-      gcal.token = resp.access_token;
-      gcal.expiresAt = Date.now() + (Number(resp.expires_in) || 3600) * 1000;
-      gcal.wanted = true; gcal.error = null; gcal.rangeKey = null;
-      persistGcal(); updateGcalUI();
-      showToast('<i class="ph ph-check-circle"></i> Google Agenda connecté !');
-      gcalRefresh(true);
-    }
-  });
-  client.requestAccessToken({ prompt: gcal.wanted ? '' : 'consent' });
-}
-
-function gcalDisconnect() {
-  if (gcal.token) window.google?.accounts?.oauth2?.revoke?.(gcal.token, () => {});
-  gcal.token = null; gcal.expiresAt = 0; gcal.wanted = false; gcal.events = []; gcal.rangeKey = null;
-  persistGcal(); renderAgenda();
-  showToast('<i class="ph ph-sign-out"></i> Google Agenda déconnecté');
+  try {
+    const { token, expiresIn } = await googleAccessToken(GCAL_SCOPE, { prompt: gcal.wanted ? '' : 'consent' });
+    gcal.token = token;
+    gcal.expiresAt = Date.now() + expiresIn * 1000;
+    gcal.wanted = true; gcal.error = null; gcal.rangeKey = null;
+    persistGcal(); updateGcalUI();
+    showToast('<i class="ph ph-check-circle"></i> Google Agenda connecté !');
+    googleCalRefresh(true);
+  } catch (e) {
+    gcal.error = e.message; updateGcalUI();
+    showToast('<i class="ph ph-x-circle"></i> Connexion Google Agenda refusée');
+  }
 }
 
 async function gcalFetch(method, url, body) {
@@ -2226,18 +2264,12 @@ function mapGcalEvent(ev) {
   const allDay = !!ev.start?.date;
   if (allDay) return { id: ev.id, title: ev.summary || '(Sans titre)', allDay, startKey: ev.start.date, endKey: ev.end?.date || addDays(ev.start.date, 1), link: ev.htmlLink, location: ev.location || '' };
   const s = new Date(ev.start.dateTime), e = new Date(ev.end?.dateTime || ev.start.dateTime);
-  const t = d => `${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
-  return { id: ev.id, title: ev.summary || '(Sans titre)', allDay, startKey: dateKey(s), endKey: dateKey(e), startTime: t(s), endTime: t(e), link: ev.htmlLink, location: ev.location || '' };
+  return { id: ev.id, title: ev.summary || '(Sans titre)', allDay, startKey: dateKey(s), endKey: dateKey(e), startTime: hhmmOf(s), endTime: hhmmOf(e), link: ev.htmlLink, location: ev.location || '' };
 }
 
-async function gcalRefresh(force = false) {
+async function googleCalRefresh(force = false) {
   if (!gcal.token || gcal.loading) return;
-  if (!agendaState.date) agendaState.date = todayStr();
-  // On charge toujours au moins le mois affiché (évite un appel à chaque changement de jour/semaine)
-  const r = agendaRange('month');
-  const wk = agendaRange(agendaState.view);
-  const start = wk.start < r.start ? wk.start : r.start, end = wk.end > r.end ? wk.end : r.end;
-  const rangeKey = start + '_' + end;
+  const { start, end, rangeKey } = calLoadRange();
   if (!force && rangeKey === gcal.rangeKey) return;
   gcal.loading = true; updateGcalUI();
   try {
@@ -2277,67 +2309,174 @@ function taskToGcalEvent(task) {
     ev.end = { date: addDays(task.dueDate, 1) };
   }
   if (task.recurrence) {
-    const rule = { daily: 'FREQ=DAILY', weekdays: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', weekly: 'FREQ=WEEKLY', monthly: 'FREQ=MONTHLY' }[task.recurrence];
-    // Une seule occurrence côté Google : la répétition est gérée par l'app (nouvelle tâche à chaque complétion).
-    if (rule) ev.description = (ev.description ? ev.description + '\n\n' : '') + 'Tâche récurrente (Zenith) : ' + RECURRENCE_LABELS[task.recurrence];
+    // Une seule occurrence côté agenda : la répétition est gérée par l'app (nouvelle tâche à chaque complétion).
+    ev.description = (ev.description ? ev.description + '\n\n' : '') + 'Tâche récurrente (Zenith) : ' + RECURRENCE_LABELS[task.recurrence];
   }
   return ev;
 }
 
+async function googleCalPushTask(task) {
+  const body = taskToGcalEvent(task);
+  let resp;
+  if (task.gcalEventId) {
+    resp = await gcalFetch('PATCH', `${GCAL_API}/${encodeURIComponent(task.gcalEventId)}`, body);
+    if (resp.status === 404 || resp.status === 410) resp = null;
+  }
+  if (!resp) resp = await gcalFetch('POST', GCAL_API, body);
+  if (!resp.ok) throw new Error('HTTP ' + resp.status);
+  return (await resp.json()).id;
+}
+
+async function googleCalDeleteEvent(id) {
+  const resp = await gcalFetch('DELETE', `${GCAL_API}/${encodeURIComponent(id)}`);
+  if (!resp.ok && resp.status !== 404 && resp.status !== 410) throw new Error('HTTP ' + resp.status);
+}
+
+// ── Agenda du téléphone (Android) ─────────────────────────────────────
+const PhoneCal = NativePlugins.CapacitorCalendar;
+let phoneDefaultCalId = null;
+
+async function phoneCalConnect({ silent = false } = {}) {
+  try {
+    const { result } = silent
+      ? await PhoneCal.checkPermission({ scope: 'readCalendar' })
+      : await PhoneCal.requestFullCalendarAccess();
+    gcal.phoneGranted = result === 'granted';
+    if (!gcal.phoneGranted) {
+      if (!silent) showToast('<i class="ph ph-warning"></i> Accès à l\'agenda refusé (Paramètres Android → Applis → Zenith)');
+      updateGcalUI(); return;
+    }
+    gcal.wanted = true; gcal.rangeKey = null; persistGcal(); updateGcalUI();
+    if (!silent) showToast('<i class="ph ph-check-circle"></i> Agenda du téléphone connecté !');
+    phoneCalRefresh(true);
+  } catch (e) {
+    gcal.error = e.message; updateGcalUI();
+  }
+}
+
+function mapPhoneEvent(ev) {
+  const s = new Date(ev.startDate), e = new Date(ev.endDate || ev.startDate);
+  const base = { id: String(ev.id), title: ev.title || '(Sans titre)', link: null, location: ev.location || '', startMs: ev.startDate };
+  if (ev.isAllDay) {
+    // Android stocke les journées entières à minuit UTC, fin exclusive.
+    const utcKey = d => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2,'0')}-${String(d.getUTCDate()).padStart(2,'0')}`;
+    const startKey = utcKey(s);
+    let endKey = utcKey(e);
+    if (endKey <= startKey) endKey = addDays(startKey, 1);
+    return { ...base, allDay: true, startKey, endKey };
+  }
+  return { ...base, allDay: false, startKey: dateKey(s), endKey: dateKey(e), startTime: hhmmOf(s), endTime: hhmmOf(e) };
+}
+
+async function phoneCalRefresh(force = false) {
+  if (!gcal.phoneGranted || gcal.loading) return;
+  const { start, end, rangeKey } = calLoadRange();
+  if (!force && rangeKey === gcal.rangeKey) return;
+  gcal.loading = true; updateGcalUI();
+  try {
+    const { result } = await PhoneCal.listEventsInRange({ from: parseKey(start).getTime(), to: parseKey(end).getTime() });
+    const ours = new Set(tasks.map(t => t.phoneEventId).filter(Boolean));
+    gcal.events = (result || []).filter(ev => !ours.has(String(ev.id)) && !ours.has(String(ev.masterId))).map(mapPhoneEvent);
+    gcal.rangeKey = rangeKey; gcal.error = null;
+    persistGcal();
+  } catch (e) {
+    gcal.error = e.message;
+    showToast('<i class="ph ph-x-circle"></i> Agenda du téléphone : ' + escHtml(e.message || 'erreur'));
+  } finally {
+    gcal.loading = false; renderAgenda();
+  }
+}
+
+function taskToPhoneEvent(task) {
+  const ev = { title: task.title, description: taskToGcalEvent(task).description };
+  if (task.dueTime) {
+    const start = new Date(`${task.dueDate}T${task.dueTime}:00`);
+    ev.startDate = start.getTime();
+    ev.endDate = start.getTime() + (task.duration || 30) * 60000;
+    ev.isAllDay = false;
+  } else {
+    const [y, m, d] = task.dueDate.split('-').map(Number);
+    ev.startDate = Date.UTC(y, m - 1, d);
+    ev.endDate = Date.UTC(y, m - 1, d + 1);
+    ev.isAllDay = true;
+  }
+  return ev;
+}
+
+async function phoneCalPushTask(task) {
+  const ev = taskToPhoneEvent(task);
+  if (task.phoneEventId) {
+    try { await PhoneCal.modifyEvent({ id: task.phoneEventId, ...ev }); return task.phoneEventId; }
+    catch (e) { /* événement supprimé côté agenda : on le recrée */ }
+  }
+  if (!phoneDefaultCalId) {
+    try { phoneDefaultCalId = (await PhoneCal.getDefaultCalendar())?.calendar?.id || null; } catch (e) {}
+  }
+  const { id } = await PhoneCal.createEvent({ ...ev, ...(phoneDefaultCalId ? { calendarId: phoneDefaultCalId } : {}), commit: true });
+  if (!id) throw new Error('création refusée');
+  return String(id);
+}
+
+window.wOpenPhoneCal = ms => { PhoneCal?.openCalendar?.({ date: ms }).catch(() => {}); };
+
+// ── Actions communes ──────────────────────────────────────────────────
 async function gcalPushTask(task) {
   try {
-    const body = taskToGcalEvent(task);
-    let resp;
-    if (task.gcalEventId) {
-      resp = await gcalFetch('PATCH', `${GCAL_API}/${encodeURIComponent(task.gcalEventId)}`, body);
-      if (resp.status === 404 || resp.status === 410) resp = null;
-    }
-    if (!resp) resp = await gcalFetch('POST', GCAL_API, body);
-    if (!resp.ok) throw new Error('HTTP ' + resp.status);
-    const json = await resp.json();
-    task.gcalEventId = json.id;
+    const id = PHONE_CAL ? await phoneCalPushTask(task) : await googleCalPushTask(task);
+    setLinkedEventId(task, id);
     await dbPut('tasks', task);
     renderTasks();
-    showToast('<i class="ph ph-calendar-check"></i> Envoyée dans Google Agenda');
+    if (PHONE_CAL) phoneCalRefresh(true);
+    showToast(`<i class="ph ph-calendar-check"></i> Envoyée dans ${CAL_NAME}`);
   } catch (e) {
-    showToast(e.message === 'expired' ? '<i class="ph ph-warning"></i> Reconnecte Google Agenda' : '<i class="ph ph-x-circle"></i> Envoi Google Agenda échoué');
+    showToast(e.message === 'expired' ? '<i class="ph ph-warning"></i> Reconnecte Google Agenda' : `<i class="ph ph-x-circle"></i> Envoi vers ${CAL_NAME} échoué`);
   }
 }
 
 async function gcalUnlinkTask(task) {
   try {
-    const resp = await gcalFetch('DELETE', `${GCAL_API}/${encodeURIComponent(task.gcalEventId)}`);
-    if (!resp.ok && resp.status !== 404 && resp.status !== 410) throw new Error('HTTP ' + resp.status);
-    task.gcalEventId = null;
+    const id = linkedEventId(task);
+    if (PHONE_CAL) await PhoneCal.deleteEvent({ id, commit: true }).catch(() => {});
+    else await googleCalDeleteEvent(id);
+    setLinkedEventId(task, null);
     await dbPut('tasks', task);
     renderTasks();
-    showToast('<i class="ph ph-calendar-x"></i> Retirée de Google Agenda');
+    showToast(`<i class="ph ph-calendar-x"></i> Retirée de ${CAL_NAME}`);
   } catch (e) {
-    showToast('<i class="ph ph-x-circle"></i> Impossible de retirer l\'événement Google');
+    showToast(`<i class="ph ph-x-circle"></i> Impossible de retirer l'événement`);
   }
 }
 
 function updateGcalUI() {
-  const on = !!gcal.token;
+  const on = calOn();
   const label = document.getElementById('gcalBtnLabel');
   const btn = document.getElementById('gcalBtn');
   if (label && btn) {
-    label.textContent = gcal.loading ? 'Synchro…' : on ? 'Actualiser' : gcal.wanted ? 'Reconnecter Google' : 'Google Agenda';
+    label.textContent = gcal.loading ? 'Synchro…' : on ? 'Actualiser' : PHONE_CAL ? 'Agenda du téléphone' : gcal.wanted ? 'Reconnecter Google' : 'Google Agenda';
     btn.classList.toggle('connected', on);
-    btn.querySelector('i').className = 'ph ' + (gcal.loading ? 'ph-circle-notch spin' : on ? 'ph-arrows-clockwise' : 'ph-google-logo');
+    btn.querySelector('i').className = 'ph ' + (gcal.loading ? 'ph-circle-notch spin' : on ? 'ph-arrows-clockwise' : PHONE_CAL ? 'ph-calendar-blank' : 'ph-google-logo');
   }
   const dot = document.getElementById('gcalDot'), txt = document.getElementById('gcalStatusText');
   if (dot && txt) {
     dot.className = 'sync-dot' + (on ? ' connected' : gcal.error ? ' error' : '');
-    txt.textContent = on ? `Connecté · ${gcal.events.length} événement${gcal.events.length > 1 ? 's' : ''} chargé${gcal.events.length > 1 ? 's' : ''}`
-      : gcal.wanted ? 'Session expirée, reconnecte-toi' : 'Non connecté';
+    const n = gcal.events.length;
+    txt.textContent = on ? `Connecté · ${n} événement${n > 1 ? 's' : ''} chargé${n > 1 ? 's' : ''}`
+      : (!PHONE_CAL && gcal.wanted) ? 'Session expirée, reconnecte-toi' : 'Non connecté';
   }
   document.getElementById('gcalConnectBtn')?.style.setProperty('display', on ? 'none' : 'flex');
   document.getElementById('gcalDisconnectBtn')?.style.setProperty('display', on || gcal.wanted ? 'flex' : 'none');
 }
 
-document.getElementById('gcalBtn').addEventListener('click', () => gcal.token ? gcalRefresh(true) : gcalConnect());
-document.getElementById('gcalConnectBtn').addEventListener('click', gcalConnect);
+// Libellés de la section Paramètres selon la plateforme
+if (PHONE_CAL) {
+  const t = document.getElementById('gcalSectionTitle'); if (t) t.lastChild.textContent = ' Agenda du téléphone';
+  const c = document.getElementById('gcalConnectBtn'); if (c) c.innerHTML = '<i class="ph ph-calendar-blank" style="font-size:18px"></i> Autoriser l\'accès à l\'agenda';
+  const d = document.getElementById('gcalDisconnectBtn'); if (d) d.innerHTML = '<i class="ph ph-eye-slash" style="font-size:14px"></i> Ne plus afficher l\'agenda';
+  const h = document.getElementById('gcalHelpText'); if (h) h.innerHTML = 'Zenith lit les agendas synchronisés sur ce téléphone (Google Agenda compris) : les rendez-vous que tu dictes à Gemini y apparaissent. Les tâches datées peuvent y être ajoutées dans l\'agenda par défaut.';
+}
+
+document.getElementById('gcalBtn').addEventListener('click', () => calOn() ? gcalRefresh(true) : gcalConnect());
+document.getElementById('gcalConnectBtn').addEventListener('click', () => gcalConnect());
 document.getElementById('gcalDisconnectBtn').addEventListener('click', gcalDisconnect);
 
 // =====================================================================
@@ -2414,27 +2553,19 @@ function gdriveSignIn() {
     openSyncConfigModal();
     return;
   }
-  if (!gdriveReady) { loadGoogleScripts(); showToast('Chargement Google…'); setTimeout(gdriveSignIn, 1200); return; }
-
-  const client = google.accounts.oauth2.initTokenClient({
-    client_id: GDRIVE.CLIENT_ID,
-    scope: GDRIVE.SCOPES,
-    callback: async (resp) => {
-      if (resp.error) { setSyncStatus('error', 'Erreur auth : ' + resp.error); return; }
-      gdriveToken = resp.access_token;
-      gdriveConnected = true;
-      settings.gdriveToken = resp.access_token;
-      saveSettings();
-      setSyncStatus('connected', 'Connecté à Google Drive');
-      updateSyncUI();
-      showToast('<i class="ph ph-check-circle"></i> Google Drive connecté !');
-    },
-  });
-  client.requestAccessToken();
+  googleAccessToken(GDRIVE.SCOPES).then(({ token }) => {
+    gdriveToken = token;
+    gdriveConnected = true;
+    settings.gdriveToken = token;
+    saveSettings();
+    setSyncStatus('connected', 'Connecté à Google Drive');
+    updateSyncUI();
+    showToast('<i class="ph ph-check-circle"></i> Google Drive connecté !');
+  }).catch(e => setSyncStatus('error', 'Erreur auth : ' + e.message));
 }
 
 function gdriveSignOut() {
-  if (gdriveToken) google.accounts.oauth2?.revoke?.(gdriveToken, () => {});
+  if (gdriveToken) window.google?.accounts?.oauth2?.revoke?.(gdriveToken, () => {});
   gdriveToken = null; gdriveFileId = null; gdriveConnected = false;
   delete settings.gdriveToken;
   saveSettings();
@@ -2612,6 +2743,262 @@ setTimeout(() => {
   if (GDRIVE.CLIENT_ID) loadGoogleScripts();
 }, 0);
 
+// =====================================================================
+// JETON GOOGLE — un seul point d'entrée pour Drive, Agenda et Tasks.
+//  • Navigateur : Google Identity Services (popup).
+//  • App Android : Google interdit l'OAuth dans une WebView, on passe donc par
+//    le plugin natif @capgo/capacitor-social-login (Credential Manager +
+//    AuthorizationClient). Il faut un client OAuth « Android » (SHA-1 de la clé
+//    de signature) dans le même projet Google Cloud ; le Client ID saisi dans
+//    l'app reste le client « Web ».
+// =====================================================================
+let _nativeGoogleInitFor = null;
+
+function waitFor(check, timeoutMs = 8000) {
+  return new Promise((resolve, reject) => {
+    const t0 = Date.now();
+    (function poll() {
+      if (check()) return resolve();
+      if (Date.now() - t0 > timeoutMs) return reject(new Error('Chargement Google trop long'));
+      setTimeout(poll, 150);
+    })();
+  });
+}
+
+async function googleAccessToken(scope, { prompt = '', silent = false } = {}) {
+  if (!GDRIVE.CLIENT_ID) throw new Error('no_client_id');
+  if (IS_NATIVE) {
+    const SL = NativePlugins.SocialLogin;
+    if (!SL) throw new Error('Plugin Google absent');
+    if (_nativeGoogleInitFor !== GDRIVE.CLIENT_ID) {
+      await SL.initialize({ google: { webClientId: GDRIVE.CLIENT_ID } });
+      _nativeGoogleInitFor = GDRIVE.CLIENT_ID;
+    }
+    const options = { scopes: [scope] };
+    // Mode discret (import automatique) : compte déjà autorisé, sans sélecteur si possible
+    if (silent) Object.assign(options, { style: 'bottom', filterByAuthorizedAccounts: true, autoSelectEnabled: true });
+    const res = await SL.login({ provider: 'google', options });
+    const token = res?.result?.accessToken?.token;
+    if (!token) throw new Error('Google n\'a pas renvoyé de jeton');
+    return { token, expiresIn: 3300 };
+  }
+  if (silent) throw new Error('interaction_required'); // une popup exige un geste de l'utilisateur
+  if (!window.google?.accounts?.oauth2) { loadGoogleScripts(); await waitFor(() => window.google?.accounts?.oauth2); }
+  return new Promise((resolve, reject) => {
+    const client = google.accounts.oauth2.initTokenClient({
+      client_id: GDRIVE.CLIENT_ID,
+      scope,
+      callback: resp => resp.error ? reject(new Error(resp.error)) : resolve({ token: resp.access_token, expiresIn: Number(resp.expires_in) || 3600 }),
+      error_callback: err => reject(new Error(err?.type || 'popup_closed'))
+    });
+    client.requestAccessToken({ prompt });
+  });
+}
+
+// =====================================================================
+// GOOGLE TASKS → ZENITH
+// Quand on dit à Gemini « ajoute une tâche… », Gemini l'enregistre dans
+// Google Tasks (c'est sa cible par défaut sur Android). Zenith récupère ces
+// tâches automatiquement (ouverture de l'app, retour au premier plan) et,
+// par défaut, les coche dans Google Tasks pour que la liste serve de boîte
+// de réception. Limite de l'API : Google Tasks ne garde que la date, pas l'heure.
+// =====================================================================
+const GTASKS_SCOPE = 'https://www.googleapis.com/auth/tasks';
+const GTASKS_API = 'https://tasks.googleapis.com/tasks/v1';
+const LS_GTASKS = 'zenith_gtasks';
+const gtasks = { token: null, expiresAt: 0, wanted: false, auto: true, markDone: true, imported: [], lastImport: null, busy: false, lastTry: 0, error: null };
+
+(function restoreGtasks() {
+  try {
+    const s = JSON.parse(localStorage.getItem(LS_GTASKS) || '{}');
+    Object.assign(gtasks, {
+      wanted: !!s.wanted, auto: s.auto !== false, markDone: s.markDone !== false,
+      imported: Array.isArray(s.imported) ? s.imported : [], lastImport: s.lastImport || null
+    });
+    if (s.token && s.expiresAt > Date.now() + 60000) { gtasks.token = s.token; gtasks.expiresAt = s.expiresAt; }
+  } catch (e) {}
+})();
+function persistGtasks() {
+  const { token, expiresAt, wanted, auto, markDone, imported, lastImport } = gtasks;
+  try { localStorage.setItem(LS_GTASKS, JSON.stringify({ token, expiresAt, wanted, auto, markDone, imported: imported.slice(-500), lastImport })); } catch (e) {}
+}
+
+async function gtasksEnsureToken({ interactive }) {
+  if (gtasks.token && gtasks.expiresAt > Date.now() + 30000) return gtasks.token;
+  const { token, expiresIn } = await googleAccessToken(GTASKS_SCOPE, { prompt: gtasks.wanted ? '' : 'consent', silent: !interactive });
+  gtasks.token = token; gtasks.expiresAt = Date.now() + expiresIn * 1000;
+  persistGtasks();
+  return token;
+}
+
+async function gtasksFetch(method, path, body) {
+  const r = await fetch(GTASKS_API + path, {
+    method,
+    headers: { Authorization: 'Bearer ' + gtasks.token, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  if (r.status === 401) { gtasks.token = null; persistGtasks(); throw new Error('expired'); }
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r.status === 204 ? null : r.json();
+}
+
+async function gtasksConnect() {
+  if (!GDRIVE.CLIENT_ID) {
+    showToast('<i class="ph ph-warning"></i> Renseigne d\'abord ton Client ID OAuth');
+    openSyncConfigModal();
+    return;
+  }
+  try {
+    await gtasksEnsureToken({ interactive: true });
+    gtasks.wanted = true; gtasks.error = null; persistGtasks(); updateGtasksUI();
+    showToast('<i class="ph ph-check-circle"></i> Google Tasks connecté !');
+    gtasksImport({ interactive: true });
+  } catch (e) {
+    gtasks.error = e.message; updateGtasksUI();
+    showToast('<i class="ph ph-x-circle"></i> Connexion Google Tasks refusée');
+  }
+}
+
+function gtasksDisconnect() {
+  if (!IS_NATIVE && gtasks.token) window.google?.accounts?.oauth2?.revoke?.(gtasks.token, () => {});
+  Object.assign(gtasks, { token: null, expiresAt: 0, wanted: false, error: null });
+  persistGtasks(); updateGtasksUI();
+  showToast('<i class="ph ph-sign-out"></i> Google Tasks déconnecté');
+}
+
+/** Importe les tâches non terminées de la liste Google Tasks par défaut. */
+async function gtasksImport({ interactive = false } = {}) {
+  if (!gtasks.wanted || gtasks.busy) return;
+  gtasks.busy = true; gtasks.lastTry = Date.now(); updateGtasksUI();
+  try {
+    await gtasksEnsureToken({ interactive });
+    const json = await gtasksFetch('GET', '/lists/@default/tasks?showCompleted=false&showHidden=false&maxResults=100');
+    const seen = new Set(gtasks.imported);
+    const fresh = (json?.items || []).filter(it => it.status === 'needsAction' && (it.title || '').trim() && !seen.has(it.id));
+    const created = await addExternalTasks(fresh.map(it => ({
+      title: it.title.trim(),
+      notes: it.notes || '',
+      date: it.due ? it.due.slice(0, 10) : null,
+      gtaskId: it.id,
+      source: 'gtasks'
+    })));
+    for (const it of fresh) {
+      gtasks.imported.push(it.id);
+      if (gtasks.markDone) {
+        try { await gtasksFetch('PATCH', `/lists/@default/tasks/${encodeURIComponent(it.id)}`, { status: 'completed' }); } catch (e) {}
+      }
+    }
+    gtasks.lastImport = new Date().toISOString(); gtasks.error = null;
+    persistGtasks();
+    if (created) showToast(`<i class="ph ph-sparkle"></i> ${created} tâche${created > 1 ? 's' : ''} importée${created > 1 ? 's' : ''} de Google Tasks`);
+    else if (interactive) showToast('<i class="ph ph-check"></i> Google Tasks : rien de nouveau');
+  } catch (e) {
+    gtasks.error = (e.message === 'expired' || e.message === 'interaction_required') ? null : e.message;
+    if (interactive) showToast('<i class="ph ph-x-circle"></i> Import Google Tasks échoué');
+  } finally {
+    gtasks.busy = false; updateGtasksUI();
+  }
+}
+
+/** Import automatique : au démarrage et à chaque retour au premier plan (au plus une fois par minute). */
+function gtasksAutoImport() {
+  if (!gtasks.wanted || !gtasks.auto || Date.now() - gtasks.lastTry < 60000) return;
+  const tokenOk = gtasks.token && gtasks.expiresAt > Date.now() + 30000;
+  if (tokenOk || IS_NATIVE) gtasksImport();
+}
+
+function updateGtasksUI() {
+  const on = gtasks.wanted;
+  const tokenOk = gtasks.token && gtasks.expiresAt > Date.now();
+  const dot = document.getElementById('gtasksDot'), txt = document.getElementById('gtasksStatusText');
+  if (dot && txt) {
+    dot.className = 'sync-dot' + (on && (tokenOk || IS_NATIVE) ? ' connected' : gtasks.error ? ' error' : '');
+    const last = gtasks.lastImport ? ' · dernier import ' + relDate(gtasks.lastImport) : '';
+    txt.textContent = gtasks.busy ? 'Import en cours…'
+      : !on ? 'Non connecté'
+      : (tokenOk || IS_NATIVE) ? 'Connecté' + last
+      : 'Session expirée : « Importer maintenant » pour te reconnecter' + last;
+  }
+  const show = (id, v) => document.getElementById(id)?.style.setProperty('display', v ? 'flex' : 'none');
+  show('gtasksConnectBtn', !on);
+  show('gtasksImportBtn', on);
+  show('gtasksOptions', on);
+  show('gtasksDisconnectBtn', on);
+  const a = document.getElementById('gtasksAutoInput'); if (a) a.checked = gtasks.auto;
+  const m = document.getElementById('gtasksMarkDoneInput'); if (m) m.checked = gtasks.markDone;
+}
+
+document.getElementById('gtasksConnectBtn')?.addEventListener('click', gtasksConnect);
+document.getElementById('gtasksImportBtn')?.addEventListener('click', () => gtasksImport({ interactive: true }));
+document.getElementById('gtasksDisconnectBtn')?.addEventListener('click', gtasksDisconnect);
+document.getElementById('gtasksAutoInput')?.addEventListener('change', e => { gtasks.auto = e.target.checked; persistGtasks(); });
+document.getElementById('gtasksMarkDoneInput')?.addEventListener('change', e => { gtasks.markDone = e.target.checked; persistGtasks(); });
+
+// =====================================================================
+// TÂCHES VENUES DE L'EXTÉRIEUR (Google Tasks, partage Android, liens zenith://)
+// =====================================================================
+const EXTERNAL_TAGS = { gtasks: 'google-tasks', share: 'partage', selection: 'partage', link: 'lien', gemini: 'gemini' };
+
+async function addExternalTasks(items) {
+  const created = [];
+  for (const it of items) {
+    const title = String(it.title || '').trim();
+    if (!title) continue;
+    const tag = EXTERNAL_TAGS[it.source];
+    const task = normalizeTask({
+      id: uid(), title,
+      notes: it.notes || '',
+      priority: ['high', 'med', 'low'].includes(it.priority) ? it.priority : 'med',
+      category: it.category || 'Autre',
+      tags: tag ? [tag] : [],
+      createdAt: todayStr(),
+      dueDate: it.date || null,
+      dueTime: it.date ? (it.time || null) : null,
+      gtaskId: it.gtaskId || null
+    });
+    tasks.push(task);
+    await dbPut('tasks', task);
+    created.push(task);
+  }
+  if (created.length) { buildFuseIndexes(); renderTasks(); renderAgenda(); updatePomoTaskSelect(); renderDashboard(); }
+  return created.length;
+}
+
+// Boîte de réception native (app Android) : voir ZenithInboxPlugin.java
+async function drainNativeInbox() {
+  const Inbox = NativePlugins.ZenithInbox;
+  if (!Inbox) return;
+  let items = [];
+  try { ({ items = [] } = await Inbox.drain()); } catch (e) { return; }
+  const taskItems = items.filter(i => i.type === 'task');
+  const n = await addExternalTasks(taskItems);
+  if (n) {
+    showToast(`<i class="ph ph-tray-arrow-down"></i> ${n === 1 ? 'Tâche ajoutée : ' + escHtml(taskItems[0].title) : n + ' tâches ajoutées'}`);
+    navigateTo('tasks');
+  }
+  const last = items.filter(i => i.type !== 'task').pop();
+  if (last?.type === 'new') { navigateTo('tasks'); openTaskModal(); }
+  else if (last?.type === 'open' && last.tab) navigateTo(last.tab);
+}
+
+function initExternalInputs() {
+  updateGtasksUI();
+  if (PHONE_CAL && gcal.wanted) phoneCalConnect({ silent: true });
+  gtasksAutoImport();
+  if (IS_NATIVE) {
+    document.documentElement.classList.add('is-native');
+    drainNativeInbox();
+    NativePlugins.ZenithInbox?.addListener?.('inbox', drainNativeInbox);
+    NativePlugins.App?.addListener?.('resume', () => {
+      drainNativeInbox();
+      gtasksAutoImport();
+      if (PHONE_CAL && gcal.phoneGranted) phoneCalRefresh(true);
+    });
+  } else {
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') gtasksAutoImport(); });
+  }
+}
+
 async function initApp() {
   if (window.dayjs) { dayjs.extend(window.dayjs_plugin_relativeTime); dayjs.locale('fr'); }
   // Load & apply settings immediately (sync)
@@ -2640,6 +3027,9 @@ async function initApp() {
 
   // Restore sort chips
   document.querySelectorAll('#sortChips .chip').forEach(c => c.classList.toggle('active', c.dataset.sort === settings.currentSort));
+
+  // Google Tasks (Gemini), agenda du téléphone, boîte de réception Android
+  initExternalInputs();
 }
 
 // ── FIX 3 — PWA Install prompt ────────────────────────────────────────

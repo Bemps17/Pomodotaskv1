@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Raccourcis affichés par un appui long sur l'icône de Zenith. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="new_task"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_new_task_short"
+        android:shortcutLongLabel="@string/shortcut_new_task_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="fr.bemps.zenith"
+            android:targetClass="fr.bemps.zenith.MainActivity"
+            android:data="zenith://new" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="agenda"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_agenda_short"
+        android:shortcutLongLabel="@string/shortcut_agenda_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="fr.bemps.zenith"
+            android:targetClass="fr.bemps.zenith.MainActivity"
+            android:data="zenith://open?tab=agenda" />
+    </shortcut>
+</shortcuts>

@@ -79,7 +79,8 @@ tailwind.config = {
 
 <!-- Service Worker -->
 <script>
-if ("serviceWorker" in navigator) {
+// Pas de Service Worker dans l'app Android : les fichiers sont déjà embarqués dans l'APK.
+if ("serviceWorker" in navigator && !(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform())) {
   window.addEventListener("load", () => {
     navigator.serviceWorker.register("/sw.js")
       .then(r => console.log("[SW] Registered:", r.scope))
@@ -533,7 +534,7 @@ if ("serviceWorker" in navigator) {
 
       <!-- Google Agenda -->
       <div class="settings-section">
-        <div class="settings-section-title"><i class="ph ph-calendar-blank" style="font-size:13px"></i> Google Agenda</div>
+        <div class="settings-section-title" id="gcalSectionTitle"><i class="ph ph-calendar-blank" style="font-size:13px"></i> Google Agenda</div>
         <div class="sync-status-bar">
           <span class="sync-dot" id="gcalDot"></span>
           <span id="gcalStatusText">Non connecté</span>
@@ -546,9 +547,37 @@ if ("serviceWorker" in navigator) {
             <i class="ph ph-sign-out" style="font-size:14px"></i> Déconnecter Google Agenda
           </button>
         </div>
-        <div style="margin-top:8px;font-size:.7rem;color:var(--text-3);line-height:1.6">
+        <div style="margin-top:8px;font-size:.7rem;color:var(--text-3);line-height:1.6" id="gcalHelpText">
           Utilise le même Client ID OAuth que la sync Drive. Active aussi l'<b>API Google Calendar</b> dans la console Google Cloud.
           Les événements de ton agenda principal s'affichent dans l'onglet Agenda, et tu peux y envoyer tes tâches datées.
+        </div>
+      </div>
+
+      <!-- Gemini & Google Tasks -->
+      <div class="settings-section">
+        <div class="settings-section-title"><i class="ph ph-sparkle" style="font-size:13px"></i> Gemini &amp; Google Tasks</div>
+        <div class="sync-status-bar">
+          <span class="sync-dot" id="gtasksDot"></span>
+          <span id="gtasksStatusText">Non connecté</span>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px">
+          <button class="btn-ghost full-width" id="gtasksConnectBtn" style="justify-content:flex-start;gap:10px">
+            <i class="ph ph-check-square" style="font-size:18px"></i> Connecter Google Tasks
+          </button>
+          <button class="btn-ghost full-width" id="gtasksImportBtn" style="justify-content:flex-start;gap:10px;display:none">
+            <i class="ph ph-tray-arrow-down" style="font-size:16px"></i> Importer maintenant
+          </button>
+          <div id="gtasksOptions" style="display:none;flex-direction:column;gap:6px;font-size:.8rem">
+            <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="gtasksAutoInput"> Importer automatiquement à l'ouverture</label>
+            <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="gtasksMarkDoneInput"> Cocher la tâche dans Google Tasks une fois importée</label>
+          </div>
+          <button class="btn-danger" id="gtasksDisconnectBtn" style="display:none;width:100%;justify-content:center">
+            <i class="ph ph-sign-out" style="font-size:14px"></i> Déconnecter Google Tasks
+          </button>
+        </div>
+        <div style="margin-top:8px;font-size:.7rem;color:var(--text-3);line-height:1.6">
+          Dis à Gemini « ajoute la tâche… » : il l'enregistre dans Google Tasks, et Zenith la récupère. Active l'<b>API Google Tasks</b> dans la console Google Cloud (même Client ID).
+          Sur Android, tu peux aussi partager un texte vers Zenith, ou sélectionner un texte puis « Ajouter à Zenith ».
         </div>
       </div>
 

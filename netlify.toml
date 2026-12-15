@@ -1,3 +1,8 @@
+# La PWA est publiée depuis www/ (copie des fichiers web, sans le projet Android ni node_modules)
+[build]
+  command = "npm run build:web"
+  publish = "www"
+
 [[headers]]
   for = "/*"
   [headers.values]
