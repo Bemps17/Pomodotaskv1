@@ -945,7 +945,8 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance:none; width:17px;
   }
 
   /* Dashboard panel en 2 colonnes pour les charts */
-  #panel-dashboard {
+  /* .active : sinon l'ID l'emporte sur .tab-panel{display:none} et le panneau reste visible sous les autres */
+  #panel-dashboard.active {
     display: grid;
     grid-template-columns: 1fr 1fr;
     column-gap: 20px;
@@ -983,7 +984,7 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance:none; width:17px;
   /* ════════════════════════════════
      POMODORO : layout 2 colonnes
      ════════════════════════════════ */
-  #panel-pomodoro {
+  #panel-pomodoro.active {
     display: grid;
     grid-template-columns: 290px 1fr;
     column-gap: 36px;
@@ -1070,4 +1071,98 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance:none; width:17px;
   .pomo-ring-container svg { width: 260px !important; height: 260px !important; }
   .pomo-time { font-size: 3.3rem !important; }
   #panel-pomodoro { grid-template-columns: 320px 1fr; column-gap: 44px; }
+}
+
+/* =====================================================================
+   AGENDA — vues Jour / Semaine / Mois
+   ===================================================================== */
+.agenda-toolbar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin:6px 0 14px; }
+.agenda-nav { display:flex; align-items:center; gap:6px; min-width:0; }
+.agenda-today-btn { font-size:.8rem; padding:7px 12px; }
+.agenda-title { font-family:'Syne',sans-serif; font-weight:700; font-size:1.05rem; margin:0 0 0 6px; color:var(--text-1); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.agenda-actions { display:flex; align-items:center; gap:8px; }
+.agenda-views .view-btn { font-size:.78rem; font-weight:600; padding:6px 11px; }
+.agenda-gcal-btn { font-size:.8rem; padding:7px 12px; }
+.agenda-gcal-btn.connected { color:var(--low); border-color:var(--low); }
+.spin { animation:agSpin 1s linear infinite; display:inline-block; }
+@keyframes agSpin { to { transform:rotate(360deg); } }
+
+.ag-section { background:var(--bg-card); border:1px solid var(--border); border-radius:var(--shape-lg); padding:14px; margin-bottom:12px; }
+.ag-section .section-title { display:flex; align-items:center; gap:6px; margin-bottom:10px; }
+.ag-section.overdue { border-color:rgba(255,82,82,.35); }
+.ag-section.overdue .section-title { color:var(--high); }
+.ag-empty { color:var(--text-3); font-size:.82rem; padding:4px 2px; }
+.ag-add { width:100%; justify-content:center; margin-top:4px; }
+
+.ag-item { display:flex; align-items:center; gap:8px; padding:9px 10px; margin-bottom:6px; border-radius:var(--shape-md); background:var(--surface); border:1px solid transparent; cursor:pointer; color:var(--text-1); text-decoration:none; font-size:.88rem; position:relative; min-width:0; transition:border-color .2s; }
+.ag-item:hover { border-color:var(--border-hover); }
+.ag-item:last-child { margin-bottom:0; }
+.ag-task { border-left:3px solid var(--med); }
+.ag-task.high { border-left-color:var(--high); }
+.ag-task.low { border-left-color:var(--low); }
+.ag-task.done { opacity:.5; }
+.ag-task.done .ag-title { text-decoration:line-through; }
+.ag-event { border-left:3px solid #64B5F6; background:rgba(100,181,246,.10); }
+.ag-icon { color:#64B5F6; flex-shrink:0; }
+.ag-task .ag-icon { color:var(--text-3); }
+.ag-check { width:18px; height:18px; flex-shrink:0; border-radius:50%; border:2px solid var(--border-hover); display:flex; align-items:center; justify-content:center; font-size:10px; color:#fff; }
+.ag-check:hover { border-color:var(--accent); }
+.ag-check.checked { background:var(--accent); border-color:var(--accent); }
+.ag-time { font-variant-numeric:tabular-nums; font-size:.75rem; font-weight:600; color:var(--text-2); flex-shrink:0; }
+.ag-title { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ag-loc { font-size:.72rem; color:var(--text-3); flex-shrink:0; max-width:40%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ag-mini-btn { border:1px solid var(--border); background:transparent; color:var(--text-2); border-radius:var(--shape-full); padding:3px 8px; font-size:.72rem; cursor:pointer; display:inline-flex; align-items:center; gap:4px; flex-shrink:0; }
+.ag-mini-btn:hover { color:var(--accent); border-color:var(--accent); }
+.ag-timeline .ag-item { padding:11px 12px; }
+
+/* Semaine : colonnes sur desktop, liste empilée sur mobile */
+.ag-week { display:grid; grid-template-columns:1fr; gap:10px; }
+.ag-day { background:var(--bg-card); border:1px solid var(--border); border-radius:var(--shape-lg); padding:10px; min-width:0; }
+.ag-day.today { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent-soft); }
+.ag-day-head { display:flex; align-items:center; gap:8px; margin-bottom:8px; cursor:pointer; }
+.ag-dow { font-size:.72rem; text-transform:uppercase; letter-spacing:.8px; color:var(--text-3); font-weight:700; }
+.ag-dnum { font-family:'Syne',sans-serif; font-weight:800; font-size:1.1rem; }
+.ag-day.today .ag-dnum { color:var(--accent); }
+.ag-day-head .ag-mini-btn { margin-left:auto; }
+.ag-day-body .ag-item { padding:7px 8px; font-size:.8rem; gap:6px; }
+.ag-day-body .ag-check { width:15px; height:15px; }
+@media (min-width: 900px) {
+  .ag-week { grid-template-columns:repeat(7, minmax(0,1fr)); gap:8px; }
+  .ag-day { min-height:260px; padding:8px; }
+  .ag-day-body .ag-item { flex-wrap:wrap; }
+  .ag-day-body .ag-title { white-space:normal; flex-basis:100%; order:3; }
+  .ag-day-body .ag-check { order:1; } .ag-day-body .ag-time { order:2; }
+}
+
+/* Mois */
+.ag-month { display:grid; grid-template-columns:repeat(7, minmax(0,1fr)); gap:4px; }
+.ag-month-dow { text-align:center; font-size:.68rem; text-transform:uppercase; letter-spacing:.8px; color:var(--text-3); font-weight:700; padding:4px 0; }
+.ag-cell { background:var(--bg-card); border:1px solid var(--border); border-radius:var(--shape-sm); min-height:64px; padding:4px; cursor:pointer; overflow:hidden; min-width:0; }
+.ag-cell:hover { border-color:var(--border-hover); }
+.ag-cell.other { opacity:.4; }
+.ag-cell.today { border-color:var(--accent); }
+.ag-cell.today .ag-cell-num { background:var(--accent); color:#fff; }
+.ag-cell-num { font-size:.75rem; font-weight:700; width:22px; height:22px; border-radius:50%; display:flex; align-items:center; justify-content:center; margin-bottom:2px; }
+.ag-chip { font-size:.64rem; line-height:1.35; padding:1px 4px; border-radius:4px; margin-bottom:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; background:var(--accent-soft); color:var(--text-1); border-left:2px solid var(--med); }
+.ag-chip.high { border-left-color:var(--high); } .ag-chip.low { border-left-color:var(--low); }
+.ag-chip.event { background:rgba(100,181,246,.14); border-left-color:#64B5F6; }
+.ag-chip.done { text-decoration:line-through; opacity:.55; }
+.ag-more { font-size:.64rem; color:var(--text-3); padding-left:4px; }
+@media (min-width: 900px) { .ag-cell { min-height:104px; padding:6px; } .ag-chip { font-size:.7rem; } }
+
+/* Échéances dans la liste de tâches et le formulaire */
+.due-badge.today { color:var(--accent); background:var(--accent-soft); }
+.due-badge.overdue { color:var(--high); background:rgba(255,82,82,.12); }
+.due-row { display:grid; grid-template-columns:1.4fr 1fr 1fr; gap:7px; }
+.due-quick { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+.due-quick .chip { font-size:.75rem; }
+.gcal-push-row { display:flex; align-items:center; gap:9px; font-size:.87rem; cursor:pointer; color:var(--text-2); margin:-4px 0 14px; }
+.settings-toggle-row { display:flex; align-items:center; gap:9px; font-size:.87rem; cursor:pointer; color:var(--text-1); }
+/* Mobile : dans la vue Mois, les éléments deviennent de simples barres colorées (le détail est dans la vue Jour) */
+@media (max-width: 599px) {
+  .ag-cell { min-height:58px; }
+  .ag-chip { font-size:0; height:5px; padding:0; border-left:none; background:var(--med); margin-bottom:3px; }
+  .ag-chip.high { background:var(--high); } .ag-chip.low { background:var(--low); }
+  .ag-chip.event { background:#64B5F6; }
+  .ag-more { font-size:.6rem; }
 }

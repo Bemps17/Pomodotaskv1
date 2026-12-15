@@ -4,10 +4,13 @@ Application de productivité offline-first : gestion de tâches, timer Pomodoro,
 
 ## ✨ Fonctionnalités
 
-- **Tâches** — priorités, catégories, tags, sous-tâches, drag & drop manuel
+- **Agenda** — vues Jour / Semaine / Mois, tâches en retard avec report en un clic
+- **Tâches** — échéance (date, heure, durée), répétition (quotidienne, lun → ven, hebdo, mensuelle), priorités, catégories, tags, sous-tâches, drag & drop manuel
+- **Google Agenda** — affichage des événements de l'agenda principal, envoi des tâches datées comme événements
 - **Pomodoro** — durées configurables, historique de sessions, ambiances sonores
 - **Notes** — éditeur Markdown avec prévisualisation, couleurs, épingle
 - **Stats** — graphiques de productivité, streak, répartition par catégorie
+- **Annonces vocales** — fin de focus / de pause annoncée à voix haute (textes personnalisables)
 - **Ambiance sonore** — 8 sons synthétisés (offline) + qualité HD via Freesound (online)
 - **Cloud Sync** — sauvegarde JSON sur Google Drive (optionnel)
 - **PWA** — installable, 100% offline grâce au Service Worker
@@ -49,6 +52,15 @@ git push -u origin main
    https://ton-domaine.fr   ← si domaine perso
    ```
 6. Copie le **Client ID** → dans l'app : Paramètres → Sync Cloud → Coller
+
+### 4 — Google Agenda (optionnel)
+
+1. Dans le même projet Google Cloud, **Enable APIs** → cherche **Google Calendar API** → Activer
+2. Dans l'écran de consentement OAuth, ajoute le scope `https://www.googleapis.com/auth/calendar.events`
+3. Dans l'app : onglet **Agenda** → **Google Agenda** (le Client ID est celui de la sync Drive)
+4. Pour envoyer une tâche : ouvre-la, donne-lui une échéance et coche **Ajouter à Google Agenda**
+
+Le jeton Google dure environ 1 h : passé ce délai, le bouton devient **Reconnecter Google**.
 
 ## 🛠 Stack technique
 
