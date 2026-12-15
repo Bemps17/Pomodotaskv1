@@ -9,6 +9,9 @@ on:
 jobs:
   apk:
     runs-on: ubuntu-latest
+    # Écriture nécessaire pour attacher l'APK à la release GitHub.
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v5
 
@@ -54,3 +57,29 @@ jobs:
         with:
           name: zenith-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
+
+      # Le store d'APK (dépôt apk-store, sur Vercel) liste les APK attachés aux releases GitHub.
+      # release.yml crée la release vX.Y.Z quand la version de package.json change sur main ;
+      # on y attache l'APK seulement si ce build correspond au commit de la release.
+      - name: Attacher l'APK à la release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="v$VERSION"
+          # release.yml tourne en parallèle : on attend la release jusqu'à 5 minutes.
+          for i in $(seq 1 30); do
+            gh release view "$TAG" >/dev/null 2>&1 && break
+            sleep 10
+          done
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::warning::Release $TAG introuvable, APK non attaché."; exit 0
+          fi
+          TAG_SHA=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          if [ "$TAG_SHA" != "$GITHUB_SHA" ]; then
+            echo "$TAG pointe sur un autre commit ($TAG_SHA) : version inchangée, rien à attacher."; exit 0
+          fi
+          cp android/app/build/outputs/apk/debug/app-debug.apk "zenith-$VERSION.apk"
+          gh release upload "$TAG" "zenith-$VERSION.apk" --clobber
+          echo "APK attaché à la release $TAG."
