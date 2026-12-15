@@ -22,7 +22,9 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - uses: android-actions/setup-android@v3
+      # Le SDK Android est déjà installé sur ubuntu-latest ; Gradle télécharge la plateforme 37 si besoin.
+      - name: Licences du SDK Android
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
       # Clé de signature stable : sans elle, chaque build a une empreinte SHA-1 différente
       # et la connexion Google refuse l'app. Voir ANDROID.md (secret DEBUG_KEYSTORE_BASE64).
