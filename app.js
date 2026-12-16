@@ -6,11 +6,20 @@ let _sortableInstance = null;
 
 // ===================== CONSTANTS =====================
 // Version de l'app : à changer uniquement via `npm run version -- X.Y.Z` (voir scripts/bump-version.mjs)
-const APP_VERSION = '3.2.0';
+const APP_VERSION = '3.3.0';
 const DB_NAME = 'zenith_v3';
-const DB_VERSION = 1;
+const DB_VERSION = 2; // v2 (3.3.0) : store « backups » pour les sauvegardes automatiques
 const LS_SETTINGS = 'zenith_v3_settings';
 const RING_C = 2 * Math.PI * 96; // ≈603.2
+
+// Matrice d'Eisenhower : urgent × important
+const QUADRANTS = {
+  do:       { label: 'Faire maintenant', hint: 'Urgent et important',       icon: 'ph-fire' },
+  plan:     { label: 'Planifier',        hint: 'Important, pas urgent',     icon: 'ph-calendar-plus' },
+  delegate: { label: 'Déléguer',         hint: 'Urgent, pas important',     icon: 'ph-users-three' },
+  drop:     { label: 'Plus tard',        hint: 'Ni urgent ni important',    icon: 'ph-archive' }
+};
+const QUADRANT_KEYS = Object.keys(QUADRANTS);
 
 // App Android (Capacitor) : les plugins natifs sont exposés par window.Capacitor.Plugins.
 const IS_NATIVE = !!window.Capacitor?.isNativePlatform?.();
@@ -48,7 +57,23 @@ const DEFAULT_SETTINGS = {
   agendaDate: null,
   voiceEnabled: true,
   voiceTextFocus: "Session de focus terminée. C'est l'heure de la pause !",
-  voiceTextBreak: "Pause terminée. C'est reparti !"
+  voiceTextBreak: "Pause terminée. C'est reparti !",
+  tasksView: 'list',            // 'list' | 'matrix' (Eisenhower)
+  sound: {
+    enabled: true,              // interrupteur général (alarme, son de tâche, voix)
+    alarm: 'bell',              // son de fin de session Pomodoro
+    alarmVolume: 70,
+    taskComplete: true,         // petit son quand on coche une tâche
+    voiceVolume: 100,
+    ambientVolume: 40
+  },
+  backup: {
+    auto: true,                 // instantané local quotidien
+    keep: 10,                   // nombre d'instantanés conservés
+    driveAuto: false,           // envoi automatique sur Google Drive après modification
+    lastAuto: null,
+    lastDrive: null
+  }
 };
 
 // ===================== STATE =====================
@@ -63,6 +88,9 @@ let chartCat, chartComp, chartFocus7;
 let fuseTasksInstance = null;
 let currentPriority = 'high';
 let editSubtasks = [];
+let editNoteChecklist = [];
+let currentQuadrant = null;   // null = automatique
+const expandedCards = new Set(); // cartes dont toute la checklist est dépliée
 let editTaskTags = [];
 let editNoteTags = [];
 let selectedNoteColor = 'default';
@@ -98,6 +126,8 @@ function loadSettings() {
       settings.filterPriority = saved.filterPriority || DEFAULT_SETTINGS.filterPriority;
       settings.filterTags = saved.filterTags || [];
       settings.completionDates = saved.completionDates || [];
+      settings.sound = { ...DEFAULT_SETTINGS.sound, ...(saved.sound || {}) };
+      settings.backup = { ...DEFAULT_SETTINGS.backup, ...(saved.backup || {}) };
     }
   } catch(e) {}
 }
@@ -165,6 +195,7 @@ async function openDatabase() {
         if (!db.objectStoreNames.contains('tasks'))    db.createObjectStore('tasks',    { keyPath: 'id' });
         if (!db.objectStoreNames.contains('notes'))    db.createObjectStore('notes',    { keyPath: 'id' });
         if (!db.objectStoreNames.contains('sessions')) db.createObjectStore('sessions', { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('backups'))  db.createObjectStore('backups',  { keyPath: 'id' });
       }
     });
   } catch(e) { console.warn('IndexedDB open failed:', e); db = null; }
@@ -178,16 +209,19 @@ async function dbGetAll(store) {
 async function dbPut(store, item) {
   if (!db) return;
   try { await db.put(store, item); } catch(e) { console.warn('dbPut error', e); }
+  markDataChanged(store);
 }
 
 async function dbDelete(store, id) {
   if (!db) return;
   try { await db.delete(store, id); } catch(e) {}
+  markDataChanged(store);
 }
 
 async function dbClear(store) {
   if (!db) return;
   try { await db.clear(store); } catch(e) {}
+  markDataChanged(store);
 }
 
 async function dbBulkPut(store, items) {
@@ -195,6 +229,18 @@ async function dbBulkPut(store, items) {
   const tx = db.transaction(store, 'readwrite');
   await Promise.all(items.map(item => tx.store.put(item)));
   await tx.done;
+  markDataChanged(store);
+}
+
+// Remplace tout le contenu d'un store (import « remplacer », restauration) :
+// sans le clear, les anciens éléments absents du fichier réapparaissaient au rechargement.
+async function dbReplaceAll(store, items) {
+  if (!db) return;
+  const tx = db.transaction(store, 'readwrite');
+  await tx.store.clear();
+  await Promise.all(items.map(item => tx.store.put(item)));
+  await tx.done;
+  markDataChanged(store);
 }
 
 async function loadAllData() {
@@ -203,6 +249,9 @@ async function loadAllData() {
     dbGetAll('notes'),
     dbGetAll('sessions')
   ]);
+  // Complète les champs ajoutés par les nouvelles versions (quadrant, checklist des notes…)
+  tasks = tasks.map(normalizeTask);
+  notes = notes.map(normalizeNote);
   // Restore manual sort order (sortOrder field, ascending)
   tasks.sort((a, b) => (a.sortOrder ?? 9999) - (b.sortOrder ?? 9999));
 }
@@ -274,11 +323,7 @@ function normalizeTask(t) {
     category: String(t.category || 'Autre'),
     notes: String(t.notes || ''),
     tags: Array.isArray(t.tags) ? t.tags.map(String) : [],
-    subtasks: Array.isArray(t.subtasks) ? t.subtasks.map(s => ({
-      id: String(s.id || uid()),
-      text: String(s.text || ''),
-      done: Boolean(s.done)
-    })) : [],
+    subtasks: normalizeChecklist(t.subtasks),
     done: Boolean(t.done),
     createdAt: t.createdAt || todayStr(),
     completedAt: t.completedAt || null,
@@ -290,8 +335,18 @@ function normalizeTask(t) {
     gcalEventId: t.gcalEventId || null,
     phoneEventId: t.phoneEventId || null,
     gtaskId: t.gtaskId || null,
-    spawnedNext: Boolean(t.spawnedNext)
+    spawnedNext: Boolean(t.spawnedNext),
+    quadrant: QUADRANT_KEYS.includes(t.quadrant) ? t.quadrant : null,
+    noteMeta: t.noteMeta && typeof t.noteMeta === 'object' ? { color: t.noteMeta.color || 'default', pinned: Boolean(t.noteMeta.pinned) } : null
   };
+}
+
+function normalizeChecklist(list) {
+  return Array.isArray(list) ? list.filter(s => s && String(s.text || '').trim()).map(s => ({
+    id: String(s.id || uid()),
+    text: String(s.text || ''),
+    done: Boolean(s.done)
+  })) : [];
 }
 
 function normalizeNote(n) {
@@ -302,6 +357,9 @@ function normalizeNote(n) {
     tags: Array.isArray(n.tags) ? n.tags.map(String) : [],
     color: n.color || 'default',
     pinned: Boolean(n.pinned),
+    checklist: normalizeChecklist(n.checklist),
+    // Réglages de tâche gardés quand une tâche devient une note (pour la reconversion)
+    taskMeta: n.taskMeta && typeof n.taskMeta === 'object' ? { ...n.taskMeta } : null,
     createdAt: n.createdAt || todayStr(),
     updatedAt: n.updatedAt || todayStr()
   };
@@ -489,6 +547,9 @@ function openTaskModal(task = null, presetDate = null) {
   document.querySelectorAll('.priority-btn').forEach(b => b.classList.toggle('active', b.dataset.p === currentPriority));
   editSubtasks = isEdit ? JSON.parse(JSON.stringify(task.subtasks || [])) : [];
   editTaskTags = isEdit ? [...(task.tags || [])] : [];
+  currentQuadrant = isEdit ? (task.quadrant || null) : null;
+  renderQuadrantPicker();
+  document.getElementById('taskToNoteBtn').style.display = isEdit ? 'flex' : 'none';
   renderSubtasksEditor();
   initTagsInput('taskTagsWrap', 'taskTagInput', editTaskTags);
   openModal('taskModal');
@@ -501,6 +562,7 @@ document.querySelectorAll('#dueQuick .chip').forEach(chip => {
     const map = { today: t, tomorrow: addDays(t, 1), nextweek: addDays(t, 7 - ((parseKey(t).getDay() + 6) % 7)), none: '' };
     document.getElementById('taskDueDateInput').value = map[chip.dataset.due];
     if (chip.dataset.due === 'none') document.getElementById('taskDueTimeInput').value = '';
+    renderQuadrantPicker();
   });
 });
 
@@ -509,33 +571,73 @@ document.querySelectorAll('.priority-btn').forEach(btn => {
     currentPriority = btn.dataset.p;
     document.querySelectorAll('.priority-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
+    renderQuadrantPicker();
     if (window.anime) anime({ targets: btn, scale:[1.08,1], duration:200, easing:'easeOutBack' });
   });
 });
 
-function renderSubtasksEditor() {
-  const c = document.getElementById('subtasksList');
-  c.innerHTML = editSubtasks.map((st,i) => `
+// ── Éditeur de checklist (sous-tâches d'une tâche, cases d'une note) ──
+// Appui long (ou double-clic) sur le texte d'un élément pour le modifier.
+const CHECKLIST_EDITORS = {
+  task: { list: () => editSubtasks,      el: 'subtasksList' },
+  note: { list: () => editNoteChecklist, el: 'noteChecklistList' }
+};
+function renderChecklistEditor(kind) {
+  const cfg = CHECKLIST_EDITORS[kind];
+  document.getElementById(cfg.el).innerHTML = cfg.list().map((st,i) => `
     <div class="subtask-item">
-      <div class="subtask-check ${st.done?'checked':''}" onclick="wToggleEditSub(${i})">${st.done?'<i class="ph-fill ph-check" style="font-size:10px"></i>':''}</div>
-      <div class="subtask-text">${escHtml(st.text)}</div>
-      <button class="subtask-del" onclick="wRemoveEditSub(${i})"><i class="ph ph-x-circle" style="font-size:14px"></i></button>
+      <div class="subtask-check ${st.done?'checked':''}" onclick="wToggleEditSub('${kind}',${i})">${st.done?'<i class="ph-fill ph-check" style="font-size:10px"></i>':''}</div>
+      <div class="subtask-text ${st.done?'done':''}" data-longpress="edit:${kind}:${i}" title="Appui long pour modifier">${escHtml(st.text)}</div>
+      <button class="subtask-del" onclick="wEditSubInline('${kind}',${i})" aria-label="Modifier"><i class="ph ph-pencil-simple" style="font-size:14px"></i></button>
+      <button class="subtask-del" onclick="wRemoveEditSub('${kind}',${i})" aria-label="Supprimer"><i class="ph ph-x-circle" style="font-size:14px"></i></button>
     </div>`).join('');
 }
-window.wToggleEditSub = i => { editSubtasks[i].done = !editSubtasks[i].done; renderSubtasksEditor(); };
-window.wRemoveEditSub = i => { editSubtasks.splice(i,1); renderSubtasksEditor(); };
+function renderSubtasksEditor() { renderChecklistEditor('task'); }
+window.wToggleEditSub = (kind, i) => { const l = CHECKLIST_EDITORS[kind].list(); l[i].done = !l[i].done; renderChecklistEditor(kind); };
+window.wRemoveEditSub = (kind, i) => { CHECKLIST_EDITORS[kind].list().splice(i,1); renderChecklistEditor(kind); };
+window.wEditSubInline = (kind, i) => {
+  const el = document.querySelector(`#${CHECKLIST_EDITORS[kind].el} [data-longpress="edit:${kind}:${i}"]`);
+  if (el) handleLongPress(el);
+};
+function bindChecklistAdd(kind, inputId, btnId) {
+  document.getElementById(btnId).addEventListener('click', () => {
+    const inp = document.getElementById(inputId);
+    const val = inp.value.trim(); if (!val) return;
+    CHECKLIST_EDITORS[kind].list().push({ id: uid(), text: val, done: false });
+    inp.value = ''; renderChecklistEditor(kind); inp.focus();
+  });
+  document.getElementById(inputId).addEventListener('keydown', e => { if (e.key==='Enter') { e.preventDefault(); document.getElementById(btnId).click(); } });
+}
+bindChecklistAdd('task', 'subtaskInput', 'addSubtaskBtn');
+bindChecklistAdd('note', 'noteChecklistInput', 'addNoteChecklistBtn');
 
-document.getElementById('addSubtaskBtn').addEventListener('click', () => {
-  const inp = document.getElementById('subtaskInput');
-  const val = inp.value.trim(); if (!val) return;
-  editSubtasks.push({ id: uid(), text: val, done: false });
-  inp.value = ''; renderSubtasksEditor();
-});
-document.getElementById('subtaskInput').addEventListener('keydown', e => { if (e.key==='Enter') document.getElementById('addSubtaskBtn').click(); });
+// ── Matrice d'Eisenhower ──
+// Sans choix explicite : important = priorité haute, urgent = échéance passée, aujourd'hui ou demain.
+function autoQuadrant(t) {
+  const important = t.priority === 'high';
+  const urgent = !!t.dueDate && t.dueDate <= addDays(todayStr(), 1);
+  return important ? (urgent ? 'do' : 'plan') : (urgent ? 'delegate' : 'drop');
+}
+function taskQuadrant(t) { return t.quadrant || autoQuadrant(t); }
 
-document.getElementById('saveTaskBtn').addEventListener('click', async () => {
+function renderQuadrantPicker() {
+  const auto = { priority: currentPriority, dueDate: document.getElementById('taskDueDateInput').value || null };
+  const autoQ = autoQuadrant(auto);
+  document.getElementById('quadrantPicker').innerHTML =
+    `<button type="button" class="quad-pick auto ${currentQuadrant===null?'active':''}" data-q="">
+       <i class="ph ph-magic-wand"></i> Auto <small>(${QUADRANTS[autoQ].label})</small></button>` +
+    QUADRANT_KEYS.map(k => `<button type="button" class="quad-pick q-${k} ${currentQuadrant===k?'active':''}" data-q="${k}">
+       <i class="ph ${QUADRANTS[k].icon}"></i> ${QUADRANTS[k].label}<small>${QUADRANTS[k].hint}</small></button>`).join('');
+  document.querySelectorAll('#quadrantPicker .quad-pick').forEach(b => b.addEventListener('click', () => {
+    currentQuadrant = b.dataset.q || null; renderQuadrantPicker();
+  }));
+}
+document.getElementById('taskDueDateInput').addEventListener('change', () => renderQuadrantPicker());
+
+// Lit le formulaire de tâche (null si le titre manque)
+function collectTaskFromModal() {
   const title = document.getElementById('taskTitleInput').value.trim();
-  if (!title) { showToast('<i class="ph ph-warning" style="font-size:13px"></i> Titre requis !'); return; }
+  if (!title) { showToast('<i class="ph ph-warning" style="font-size:13px"></i> Titre requis !'); return null; }
   const id = document.getElementById('taskEditId').value;
   const existing = tasks.find(t => t.id === id);
   const taskData = {
@@ -556,9 +658,19 @@ document.getElementById('saveTaskBtn').addEventListener('click', async () => {
     gcalEventId: existing ? existing.gcalEventId : null,
     phoneEventId: existing ? existing.phoneEventId : null,
     gtaskId: existing ? existing.gtaskId : null,
-    spawnedNext: existing ? !!existing.spawnedNext : false
+    spawnedNext: existing ? !!existing.spawnedNext : false,
+    quadrant: currentQuadrant,
+    noteMeta: existing ? existing.noteMeta || null : null
   };
   if (!taskData.dueDate) { taskData.dueTime = null; taskData.recurrence = null; }
+  taskData.subtasks = normalizeChecklist(taskData.subtasks);
+  return taskData;
+}
+
+document.getElementById('saveTaskBtn').addEventListener('click', async () => {
+  const taskData = collectTaskFromModal();
+  if (!taskData) return;
+  const id = document.getElementById('taskEditId').value;
   const wantGcal = calOn() && document.getElementById('taskGcalPush').checked;
   if (id) {
     const idx = tasks.findIndex(t => t.id === id);
@@ -609,26 +721,74 @@ function getFilteredTasks(searchVal = '') {
   return result;
 }
 
+// Checklist visible directement sur la carte (tâche ou note), façon Trello :
+// on coche sans ouvrir la fiche, appui long sur un élément pour le modifier.
+const CARD_CHECKLIST_MAX = 5;
+function cardChecklistHtml(kind, owner, items) {
+  if (!items?.length) return '';
+  const key = kind + ':' + owner.id;
+  const open = expandedCards.has(key);
+  const shown = open ? items : items.slice(0, CARD_CHECKLIST_MAX);
+  const rest = items.length - shown.length;
+  const done = items.filter(s => s.done).length;
+  return `<div class="card-checklist" onclick="event.stopPropagation()">
+    <div class="card-checklist-head"><i class="ph ph-check-square-offset"></i> ${done}/${items.length}
+      <div class="progress-bar-bg"><div class="progress-bar-fill" style="width:${Math.round(done/items.length*100)}%"></div></div></div>
+    ${shown.map(st => `<div class="card-sub ${st.done?'done':''}">
+      <div class="subtask-check ${st.done?'checked':''}" onclick="wToggleCardSub('${kind}','${owner.id}','${st.id}',event)">${st.done?'<i class="ph-fill ph-check" style="font-size:10px"></i>':''}</div>
+      <span class="card-sub-text" data-longpress="card:${kind}:${owner.id}:${st.id}">${escHtml(st.text)}</span>
+    </div>`).join('')}
+    ${rest > 0 ? `<button class="card-sub-more" onclick="wToggleCardExpand('${key}')">+ ${rest} autre${rest>1?'s':''}</button>`
+      : (open && items.length > CARD_CHECKLIST_MAX ? `<button class="card-sub-more" onclick="wToggleCardExpand('${key}')">Réduire</button>` : '')}
+  </div>`;
+}
+function checklistOwner(kind, ownerId) {
+  if (kind === 'task') { const t = tasks.find(x => x.id === ownerId); return t ? { item: t, list: t.subtasks, store: 'tasks' } : null; }
+  const n = notes.find(x => x.id === ownerId); return n ? { item: n, list: n.checklist, store: 'notes' } : null;
+}
+async function saveChecklistOwner(kind, o) {
+  if (kind === 'note') o.item.updatedAt = todayStr();
+  await dbPut(o.store, o.item);
+  if (kind === 'task') { renderTasks(); buildFuseIndexes(); } else renderNotes();
+}
+window.wToggleCardSub = async (kind, ownerId, subId, event) => {
+  event?.stopPropagation();
+  const o = checklistOwner(kind, ownerId); if (!o) return;
+  const st = o.list.find(s => s.id === subId); if (!st) return;
+  st.done = !st.done;
+  if (st.done) playUiSound('tick');
+  await saveChecklistOwner(kind, o);
+};
+window.wToggleCardExpand = key => {
+  if (expandedCards.has(key)) expandedCards.delete(key); else expandedCards.add(key);
+  if (key.startsWith('task:')) renderTasks(); else renderNotes();
+};
+
 function renderTasks() {
   const searchVal = document.getElementById('taskSearch').value;
   const filtered = getFilteredTasks(searchVal);
   const list = document.getElementById('taskList');
+  const matrix = document.getElementById('taskMatrix');
   const empty = document.getElementById('taskEmptyState');
+  const isMatrix = settings.tasksView === 'matrix';
+  document.getElementById('tasksViewList').classList.toggle('active', !isMatrix);
+  document.getElementById('tasksViewMatrix').classList.toggle('active', isMatrix);
+  document.getElementById('sortChips').style.display = isMatrix ? 'none' : '';
+  list.style.display = isMatrix ? 'none' : '';
+  matrix.style.display = isMatrix ? '' : 'none';
+  if (isMatrix) { empty.style.display = 'none'; renderMatrix(filtered); return; }
   if (!filtered.length) { list.innerHTML = ''; empty.style.display = 'block'; return; }
   empty.style.display = 'none';
   const pIcons = { high:'ph-arrow-up', med:'ph-minus', low:'ph-arrow-down' };
   const pLabels = { high:'Haute', med:'Moyenne', low:'Basse' };
   list.innerHTML = filtered.map(t => {
-    const totalSub = t.subtasks?.length || 0;
-    const doneSub = t.subtasks?.filter(s=>s.done).length || 0;
-    const subPct = totalSub > 0 ? Math.round(doneSub/totalSub*100) : 0;
     const tagsHtml = (t.tags||[]).map(tag => `<span class="task-tag">#${escHtml(tag)}</span>`).join('');
     return `<div class="task-item ${t.priority} ${t.done?'done':''}" data-id="${t.id}">
       <div class="task-check ${t.done?'checked':''}" id="chk-${t.id}" onclick="wToggleTask('${t.id}',event)">
         ${t.done?'<i class="ph-fill ph-check" style="font-size:11px"></i>':''}
       </div>
       <div class="task-body">
-        <div class="task-title">${escHtml(t.title)}</div>
+        <div class="task-title" onclick="openTaskModal(wGetTask('${t.id}'))">${escHtml(t.title)}</div>
         <div class="task-meta">
           <span class="task-badge"><i class="ph-fill ${pIcons[t.priority]}" style="font-size:11px"></i> ${pLabels[t.priority]}</span>
           <span class="task-badge"><i class="ph ph-folder-simple" style="font-size:11px"></i> ${escHtml(t.category)}</span>
@@ -638,7 +798,7 @@ function renderTasks() {
           ${t.notes?'<span class="task-badge"><i class="ph ph-paperclip" style="font-size:11px"></i> Note</span>':''}
         </div>
         ${tagsHtml?`<div class="task-tags-row">${tagsHtml}</div>`:''}
-        ${totalSub>0?`<div class="subtask-progress"><div class="progress-bar-bg"><div class="progress-bar-fill" style="width:${subPct}%"></div></div><div class="progress-label">${doneSub}/${totalSub} · ${subPct}%</div></div>`:''}
+        ${cardChecklistHtml('task', t, t.subtasks)}
         <div class="task-date">${relDate(t.createdAt)}</div>
       </div>
       <div class="task-actions">
@@ -684,6 +844,51 @@ function renderTasks() {
   }
 }
 
+let _matrixSortables = [];
+function renderMatrix(filtered) {
+  const matrix = document.getElementById('taskMatrix');
+  const active = filtered.filter(t => !t.done);
+  const doneCount = filtered.length - active.length;
+  matrix.innerHTML = QUADRANT_KEYS.map(k => {
+    const items = active.filter(t => taskQuadrant(t) === k);
+    return `<div class="quad q-${k}">
+      <div class="quad-head"><i class="ph ${QUADRANTS[k].icon}"></i> <b>${QUADRANTS[k].label}</b> <span class="quad-count">${items.length}</span>
+        <div class="quad-hint">${QUADRANTS[k].hint}</div></div>
+      <div class="quad-list" data-q="${k}">${items.map(t => `
+        <div class="quad-item ${t.priority}" data-id="${t.id}" onclick="openTaskModal(wGetTask('${t.id}'))">
+          <div class="task-check" onclick="event.stopPropagation();wToggleTask('${t.id}',event)" id="chk-${t.id}"></div>
+          <div class="quad-item-body"><div class="quad-item-title">${escHtml(t.title)}</div>
+            ${t.dueDate ? dueBadge(t) : ''}${t.subtasks?.length ? `<span class="task-badge"><i class="ph ph-check-square-offset" style="font-size:11px"></i> ${t.subtasks.filter(s=>s.done).length}/${t.subtasks.length}</span>` : ''}
+          </div>
+        </div>`).join('') || '<div class="quad-empty">Glisse une tâche ici</div>'}</div>
+    </div>`;
+  }).join('') + `<div class="quad-foot"><i class="ph ph-info"></i> Glisse une tâche d'une case à l'autre pour la reclasser. Auto : priorité haute = important, échéance d'ici demain = urgent.${doneCount ? ` ${doneCount} tâche${doneCount>1?'s':''} terminée${doneCount>1?'s':''} masquée${doneCount>1?'s':''}.` : ''}</div>`;
+  _matrixSortables.forEach(sb => { try { sb.destroy(); } catch(e) {} });
+  _matrixSortables = [];
+  if (!window.Sortable) return;
+  matrix.querySelectorAll('.quad-list').forEach(el => {
+    _matrixSortables.push(new Sortable(el, {
+      group: 'eisenhower', animation: 180, draggable: '.quad-item',
+      delay: 220, delayOnTouchOnly: true, touchStartThreshold: 4,
+      forceFallback: true, fallbackOnBody: true, fallbackTolerance: 5,
+      ghostClass: 'sortable-ghost',
+      onAdd: async evt => {
+        const task = tasks.find(t => t.id === evt.item.dataset.id);
+        if (!task) return;
+        task.quadrant = evt.to.dataset.q;
+        // Une tâche classée « importante » remonte en priorité haute, et inversement
+        if (['do','plan'].includes(task.quadrant) && task.priority !== 'high') task.priority = 'high';
+        else if (['delegate','drop'].includes(task.quadrant) && task.priority === 'high') task.priority = 'med';
+        await dbPut('tasks', task);
+        showToast(`<i class="ph ${QUADRANTS[task.quadrant].icon}" style="font-size:13px"></i> ${QUADRANTS[task.quadrant].label}`);
+        renderTasks();
+      }
+    }));
+  });
+}
+document.getElementById('tasksViewList').addEventListener('click', () => { settings.tasksView = 'list'; saveSettings(); renderTasks(); });
+document.getElementById('tasksViewMatrix').addEventListener('click', () => { settings.tasksView = 'matrix'; saveSettings(); renderTasks(); });
+
 window.wGetTask = id => tasks.find(t => t.id === id);
 window.openTaskModal = openTaskModal;
 
@@ -704,6 +909,7 @@ window.wToggleTask = async (id, event) => {
       const h = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--accent-h'));
       confetti({ particleCount:55, spread:65, origin, colors:[`hsl(${h},100%,55%)`,`hsl(${h},100%,70%)`,`hsl(${h-15},100%,60%)`], ticks:180, gravity:1.1, scalar:.9 });
     }
+    playUiSound('complete');
     showToast('<i class="ph ph-confetti" style="font-size:13px"></i> Tâche accomplie !');
     const next = spawnNextOccurrence(task);
     if (next) {
@@ -824,6 +1030,7 @@ document.getElementById('pomoPlayBtn').addEventListener('click', () => pomo.runn
 document.getElementById('pomoResetBtn').addEventListener('click', () => { stopPomo(); pomoSetMode(pomo.mode); });
 
 function startPomo() {
+  sfxContext(); // débloque l'audio pendant le geste de l'utilisateur, pour l'alarme de fin
   pomo.running = true;
   document.getElementById('pomoPlayIcon').className = 'ph-fill ph-pause';
   document.getElementById('pomoPlayIcon').style.fontSize = '26px';
@@ -852,7 +1059,9 @@ async function onPomoComplete() {
   await dbPut('sessions', session);
   if (pomo.mode === 'focus') pomo.sessionCount++;
   updateSessionDots(); renderPomoHistory();
-  speak(pomo.mode === 'focus' ? settings.voiceTextFocus : settings.voiceTextBreak);
+  const alarmSec = playAlarm();
+  const text = pomo.mode === 'focus' ? settings.voiceTextFocus : settings.voiceTextBreak;
+  setTimeout(() => speak(text), Math.min(alarmSec, 2.5) * 1000);
   if (pomo.mode === 'focus' && window.confetti) confetti({ particleCount:40, spread:50, origin:{x:.5,y:.4}, ticks:150 });
   showToast(pomo.mode==='focus' ? '<i class="ph ph-star" style="font-size:13px"></i> Session terminée !' : '<i class="ph ph-coffee" style="font-size:13px"></i> Pause terminée !');
   if (pomo.mode === 'focus') { if (pomo.sessionCount%4===0) pomoSetMode('long'); else pomoSetMode('short'); }
@@ -1624,6 +1833,7 @@ document.getElementById('volumeSlider').addEventListener('input', () => {
   }
   if (AC.master) { AC.master.gain.value = v; }
 });
+document.getElementById('volumeSlider').addEventListener('change', e => { settings.sound.ambientVolume = Number(e.target.value); saveSettings(); });
 
 // ── Boutons son ───────────────────────────────────────────────────────
 document.querySelectorAll('.sound-btn').forEach(btn => {
@@ -1709,6 +1919,9 @@ function openNoteModal(note = null) {
   document.querySelectorAll('.color-swatch').forEach(s => s.classList.toggle('active', s.dataset.color === selectedNoteColor));
   document.getElementById('deleteNoteBtn').style.display = isEdit ? 'flex' : 'none';
   editNoteTags = isEdit ? [...(note.tags||[])] : [];
+  editNoteChecklist = isEdit ? JSON.parse(JSON.stringify(note.checklist || [])) : [];
+  renderChecklistEditor('note');
+  document.getElementById('noteToTaskBtn').style.display = isEdit ? 'flex' : 'none';
   initTagsInput('noteTagsWrap', 'noteTagInput', editNoteTags);
   setNoteEditorTab('write');
   openModal('noteModal');
@@ -1737,19 +1950,29 @@ function setNoteEditorTab(tab) {
 document.getElementById('editorTabWrite').addEventListener('click', () => setNoteEditorTab('write'));
 document.getElementById('editorTabPreview').addEventListener('click', () => setNoteEditorTab('preview'));
 
-document.getElementById('saveNoteBtn').addEventListener('click', async () => {
+// Lit le formulaire de note (null si elle est vide)
+function collectNoteFromModal() {
   const title = document.getElementById('noteTitleInput').value.trim();
   const content = document.getElementById('noteContentInput').value.trim();
-  if (!title && !content) { showToast('<i class="ph ph-warning" style="font-size:13px"></i> Note vide !'); return; }
+  const checklist = normalizeChecklist(editNoteChecklist);
+  if (!title && !content && !checklist.length) { showToast('<i class="ph ph-warning" style="font-size:13px"></i> Note vide !'); return null; }
   const id = document.getElementById('noteEditId').value;
   const existing = notes.find(n => n.id === id);
-  const noteData = {
+  return {
     id: id || uid(), title: title||'Sans titre', content,
     tags: [...editNoteTags], color: selectedNoteColor,
     pinned: document.getElementById('notePinInput').checked,
+    checklist,
+    taskMeta: existing ? existing.taskMeta || null : null,
     createdAt: existing ? existing.createdAt : todayStr(),
     updatedAt: todayStr()
   };
+}
+
+document.getElementById('saveNoteBtn').addEventListener('click', async () => {
+  const noteData = collectNoteFromModal();
+  if (!noteData) return;
+  const id = document.getElementById('noteEditId').value;
   if (id) { const idx = notes.findIndex(n => n.id === id); if (idx!==-1) notes[idx]=noteData; else notes.unshift(noteData); }
   else notes.unshift(noteData);
   await dbPut('notes', noteData);
@@ -1792,8 +2015,10 @@ function renderNotes() {
   list.innerHTML = filtered.map(n => {
     const preview = n.content ? n.content.replace(/[#*`_\[\]!]/g,'').slice(0,90) : '';
     return `<div class="note-card note-color-${n.color||'default'} ${n.pinned?'pinned':''}" onclick="openNoteModal(getNoteById('${n.id}'))">
+      <button class="note-convert-btn" title="Transformer en tâche" aria-label="Transformer en tâche" onclick="event.stopPropagation();convertNoteToTask('${n.id}')"><i class="ph ph-check-square"></i></button>
       <div class="note-title">${escHtml(n.title)}</div>
-      ${preview?`<div class="note-preview">${escHtml(preview)}…</div>`:''}
+      ${preview?`<div class="note-preview">${escHtml(preview)}${n.content.length>90?'…':''}</div>`:''}
+      ${cardChecklistHtml('note', n, n.checklist)}
       <div class="note-footer">
         <div class="note-tags-row">${(n.tags||[]).map(t=>`<span class="note-tag">#${escHtml(t)}</span>`).join('')}</div>
         <div class="note-date">${relDate(n.updatedAt||n.createdAt)}</div>
@@ -1870,6 +2095,8 @@ function renderSettingsPanel() {
   document.getElementById('voiceEnabledInput').checked = !!settings.voiceEnabled;
   document.getElementById('voiceTextFocusInput').value = settings.voiceTextFocus;
   document.getElementById('voiceTextBreakInput').value = settings.voiceTextBreak;
+  renderSoundSettings();
+  loadBackups().then(renderBackupSettings);
   updateGcalUI();
 }
 
@@ -1950,48 +2177,13 @@ function renderCharts() {
 }
 
 // ===================== EXPORT / IMPORT =====================
-document.getElementById('exportBtn').addEventListener('click', () => {
-  const exportData = {
-    tasks, notes,
-    sessions: sessions,
-    _meta: { version: 3, exportedAt: new Date().toISOString(), taskCount:tasks.length, noteCount:notes.length }
-  };
-  const blob = new Blob([JSON.stringify(exportData, null, 2)], {type:'application/json'});
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a'); a.href=url; a.download=`zenith-v3-${todayStr()}.json`; a.click();
-  URL.revokeObjectURL(url);
-  showToast('<i class="ph ph-export" style="font-size:13px"></i> Export réussi !');
-});
-
+// (logique dans la section SAUVEGARDES ; boutons aussi présents dans l'onglet Stats)
+document.getElementById('exportBtn').addEventListener('click', () => exportBackupFile());
 document.getElementById('importBtnTrigger').addEventListener('click', () => document.getElementById('importFileInput').click());
-document.getElementById('importFileInput').addEventListener('change', async e => {
+document.getElementById('importFileInput').addEventListener('change', e => {
   const file = e.target.files[0]; if (!file) return;
-  const reader = new FileReader();
-  reader.onload = async ev => {
-    let data;
-    try { data = JSON.parse(ev.target.result); }
-    catch { showToast('<i class="ph ph-x-circle" style="font-size:13px"></i> JSON invalide'); return; }
-    const errors = validateImportData(data);
-    if (errors.length) {
-      const errHtml = `<ul class="validation-errors">${errors.map(e=>`<li>${escHtml(e)}</li>`).join('')}</ul>`;
-      // Show errors in a simple way (prepend to panel)
-      const panel = document.getElementById('panel-dashboard');
-      const existing = panel.querySelector('.validation-errors');
-      if (existing) existing.parentElement?.remove();
-      const errDiv = document.createElement('div');
-      errDiv.innerHTML = errHtml + `<button class="btn-ghost" onclick="this.parentElement.remove()" style="margin-top:8px;width:100%;font-size:.8rem">Fermer</button>`;
-      panel.prepend(errDiv);
-      showToast(`<i class="ph ph-warning" style="font-size:13px"></i> ${errors.length} erreur${errors.length>1?'s':''} de validation`);
-      return;
-    }
-    // Normalize and import
-    if (Array.isArray(data.tasks)) { tasks = data.tasks.map(normalizeTask); await dbBulkPut('tasks', tasks); }
-    if (Array.isArray(data.notes)) { notes = data.notes.map(normalizeNote); await dbBulkPut('notes', notes); }
-    if (Array.isArray(data.sessions)) { sessions = data.sessions.map(normalizeSession); await dbBulkPut('sessions', sessions); }
-    buildFuseIndexes(); renderAll();
-    showToast('<i class="ph ph-download-simple" style="font-size:13px"></i> Import réussi !');
-  };
-  reader.readAsText(file); e.target.value = '';
+  readImportFile(file);
+  e.target.value = '';
 });
 
 // ===================== KEYBOARD =====================
@@ -2485,11 +2677,12 @@ document.getElementById('gcalDisconnectBtn').addEventListener('click', gcalDisco
 // ANNONCES VOCALES (idée reprise de Chronorganizer)
 // =====================================================================
 function speak(text) {
-  if (!settings.voiceEnabled || !text || !('speechSynthesis' in window)) return;
+  if (!settings.voiceEnabled || !settings.sound.enabled || !text || !('speechSynthesis' in window)) return;
   try {
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text);
     u.lang = 'fr-FR';
+    u.volume = Math.max(0, Math.min(1, (settings.sound.voiceVolume ?? 100) / 100));
     const fr = speechSynthesis.getVoices().find(v => v.lang?.startsWith('fr'));
     if (fr) u.voice = fr;
     speechSynthesis.speak(u);
@@ -2499,8 +2692,546 @@ document.getElementById('voiceEnabledInput').addEventListener('change', e => { s
 document.getElementById('voiceTextFocusInput').addEventListener('change', e => { settings.voiceTextFocus = e.target.value.trim() || DEFAULT_SETTINGS.voiceTextFocus; saveSettings(); });
 document.getElementById('voiceTextBreakInput').addEventListener('change', e => { settings.voiceTextBreak = e.target.value.trim() || DEFAULT_SETTINGS.voiceTextBreak; saveSettings(); });
 document.getElementById('voiceTestBtn').addEventListener('click', () => {
-  const was = settings.voiceEnabled; settings.voiceEnabled = true; speak(settings.voiceTextFocus); settings.voiceEnabled = was;
+  const was = [settings.voiceEnabled, settings.sound.enabled];
+  settings.voiceEnabled = true; settings.sound.enabled = true;
+  speak(settings.voiceTextFocus);
+  [settings.voiceEnabled, settings.sound.enabled] = was;
 });
+
+// =====================================================================
+// NOTES ⇄ TÂCHES — une note devient une tâche (et inversement) en un geste.
+// Le contenu, la checklist et les tags suivent ; les réglages propres à
+// l'autre forme (couleur de note, échéance de tâche…) sont gardés de côté
+// pour revenir en arrière sans rien perdre.
+// =====================================================================
+const TASK_META_KEYS = ['priority','category','dueDate','dueTime','duration','recurrence','quadrant'];
+
+function noteToTaskData(note) {
+  const meta = note.taskMeta || {};
+  return normalizeTask({
+    ...meta,
+    id: uid(),
+    title: note.title,
+    notes: note.content,
+    tags: note.tags,
+    subtasks: note.checklist,
+    createdAt: note.createdAt,
+    sortOrder: -1,
+    noteMeta: { color: note.color, pinned: note.pinned }
+  });
+}
+function taskToNoteData(task) {
+  const taskMeta = {};
+  TASK_META_KEYS.forEach(k => { taskMeta[k] = task[k] ?? null; });
+  return normalizeNote({
+    id: uid(),
+    title: task.title,
+    content: task.notes,
+    tags: task.tags,
+    checklist: task.subtasks,
+    color: task.noteMeta?.color || 'default',
+    pinned: task.noteMeta?.pinned || false,
+    taskMeta,
+    createdAt: task.createdAt,
+    updatedAt: todayStr()
+  });
+}
+
+async function convertNoteToTask(noteOrId) {
+  const note = typeof noteOrId === 'string' ? notes.find(n => n.id === noteOrId) : noteOrId;
+  if (!note) return;
+  const task = noteToTaskData(note);
+  notes = notes.filter(n => n.id !== note.id);
+  tasks.unshift(task);
+  await dbDelete('notes', note.id);
+  await dbPut('tasks', task);
+  buildFuseIndexes(); renderNotes(); renderTasks(); renderAgenda(); updatePomoTaskSelect();
+  showUndoToast('<i class="ph ph-check-square" style="font-size:13px"></i> Note transformée en tâche', async () => {
+    tasks = tasks.filter(t => t.id !== task.id);
+    notes.unshift(note);
+    await dbDelete('tasks', task.id);
+    await dbPut('notes', note);
+    buildFuseIndexes(); renderNotes(); renderTasks(); renderAgenda(); updatePomoTaskSelect();
+  });
+}
+async function convertTaskToNote(taskOrId) {
+  const task = typeof taskOrId === 'string' ? tasks.find(t => t.id === taskOrId) : taskOrId;
+  if (!task) return;
+  const note = taskToNoteData(task);
+  tasks = tasks.filter(t => t.id !== task.id);
+  notes.unshift(note);
+  await dbDelete('tasks', task.id);
+  await dbPut('notes', note);
+  buildFuseIndexes(); renderNotes(); renderTasks(); renderAgenda(); updatePomoTaskSelect();
+  showUndoToast('<i class="ph ph-note-pencil" style="font-size:13px"></i> Tâche transformée en note', async () => {
+    notes = notes.filter(n => n.id !== note.id);
+    tasks.push(task);
+    await dbDelete('notes', note.id);
+    await dbPut('tasks', task);
+    buildFuseIndexes(); renderNotes(); renderTasks(); renderAgenda(); updatePomoTaskSelect();
+  });
+}
+window.convertNoteToTask = convertNoteToTask;
+window.convertTaskToNote = convertTaskToNote;
+
+// Depuis les fiches : on prend ce qui est saisi (même non enregistré)
+document.getElementById('noteToTaskBtn').addEventListener('click', async () => {
+  const data = collectNoteFromModal();
+  if (!data) return;
+  closeModal('noteModal');
+  await convertNoteToTask(data);
+});
+document.getElementById('taskToNoteBtn').addEventListener('click', async () => {
+  const data = collectTaskFromModal();
+  if (!data) return;
+  const existing = tasks.find(t => t.id === data.id);
+  if (existing) Object.assign(existing, data);
+  closeModal('taskModal');
+  await convertTaskToNote(existing || data);
+});
+
+// =====================================================================
+// APPUI LONG — modifier une sous-tâche (carte ou fiche) sans ouvrir de menu.
+// Sur ordinateur : double-clic ou clic droit.
+// =====================================================================
+const longPress = { timer: null, x: 0, y: 0, el: null, firedAt: 0 };
+function lpCancel() { clearTimeout(longPress.timer); longPress.timer = null; longPress.el?.classList.remove('lp-pressing'); longPress.el = null; }
+document.addEventListener('pointerdown', e => {
+  const el = e.target.closest('[data-longpress]');
+  if (!el || el.querySelector('input')) return;
+  lpCancel();
+  longPress.el = el; longPress.x = e.clientX; longPress.y = e.clientY;
+  el.classList.add('lp-pressing');
+  longPress.timer = setTimeout(() => {
+    const target = longPress.el; lpCancel();
+    if (!target) return;
+    longPress.firedAt = Date.now();
+    navigator.vibrate?.(18);
+    handleLongPress(target);
+  }, 480);
+});
+document.addEventListener('pointermove', e => {
+  if (longPress.el && Math.hypot(e.clientX - longPress.x, e.clientY - longPress.y) > 10) lpCancel();
+}, { passive: true });
+['pointerup','pointercancel','scroll'].forEach(ev => document.addEventListener(ev, () => { if (longPress.timer) lpCancel(); }, true));
+// Le clic qui suit un appui long ne doit pas cocher la case ni ouvrir la note
+document.addEventListener('click', e => {
+  if (Date.now() - longPress.firedAt < 600) { e.stopPropagation(); e.preventDefault(); }
+}, true);
+document.addEventListener('contextmenu', e => {
+  const el = e.target.closest('[data-longpress]');
+  if (!el) return;
+  e.preventDefault();
+  if (Date.now() - longPress.firedAt > 800 && !el.querySelector('input')) { longPress.firedAt = Date.now(); lpCancel(); handleLongPress(el); }
+});
+document.addEventListener('dblclick', e => {
+  const el = e.target.closest('[data-longpress]');
+  if (el && !el.querySelector('input')) { e.preventDefault(); handleLongPress(el); }
+});
+
+function handleLongPress(el) {
+  const parts = el.dataset.longpress.split(':');
+  if (parts[0] === 'edit') {           // fiche ouverte : edit:<task|note>:<index>
+    const list = CHECKLIST_EDITORS[parts[1]].list();
+    const i = Number(parts[2]);
+    if (!list[i]) return;
+    inlineEdit(el, list[i].text, val => {
+      if (val) list[i].text = val; else list.splice(i, 1);
+      renderChecklistEditor(parts[1]);
+    });
+  } else if (parts[0] === 'card') {    // carte : card:<task|note>:<ownerId>:<subId>
+    const [, kind, ownerId, subId] = parts;
+    const o = checklistOwner(kind, ownerId); if (!o) return;
+    const st = o.list.find(s => s.id === subId); if (!st) return;
+    inlineEdit(el, st.text, async val => {
+      if (val === st.text) { if (kind === 'task') renderTasks(); else renderNotes(); return; }
+      if (val) st.text = val; else o.list.splice(o.list.indexOf(st), 1);
+      await saveChecklistOwner(kind, o);
+      showToast(val ? '<i class="ph ph-check" style="font-size:13px"></i> Sous-tâche modifiée' : '<i class="ph ph-trash" style="font-size:13px"></i> Sous-tâche supprimée');
+    });
+  }
+}
+
+// Remplace un texte par un champ ; Entrée ou sortie = valider, Échap = annuler, vide = supprimer.
+function inlineEdit(el, value, onDone) {
+  const input = document.createElement('input');
+  input.type = 'text'; input.className = 'inline-edit'; input.value = value;
+  input.setAttribute('enterkeyhint', 'done');
+  el.textContent = ''; el.appendChild(input);
+  ['click','pointerdown','dblclick'].forEach(ev => input.addEventListener(ev, e => e.stopPropagation()));
+  let finished = false;
+  const finish = save => {
+    if (finished) return; finished = true;
+    const val = input.value.trim();
+    onDone(save ? val : value);
+  };
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
+  });
+  input.addEventListener('blur', () => finish(true));
+  setTimeout(() => { input.focus(); input.select(); }, 30);
+}
+
+// =====================================================================
+// SONS — alarme de fin de session, son de tâche cochée, volume des annonces.
+// Tout est synthétisé (Web Audio) : fonctionne hors ligne et dans l'APK.
+// =====================================================================
+const ALARM_SOUNDS = {
+  bell:    'Cloche',
+  chime:   'Carillon',
+  digital: 'Bips',
+  gong:    'Gong',
+  soft:    'Douce',
+  birds:   'Oiseaux',
+  none:    'Aucun son'
+};
+let sfxCtx = null;
+function sfxContext() {
+  try {
+    if (!sfxCtx) sfxCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (sfxCtx.state === 'suspended') sfxCtx.resume();
+  } catch (e) { return null; }
+  return sfxCtx;
+}
+// Une note : oscillateur + enveloppe (attaque, décroissance exponentielle)
+function sfxNote(ctx, out, freq, at, dur, { type = 'sine', gain = 0.3, attack = 0.008, slideTo = null } = {}) {
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(freq, at);
+  if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, at + dur * 0.8);
+  g.gain.setValueAtTime(0.0001, at);
+  g.gain.exponentialRampToValueAtTime(gain, at + attack);
+  g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+  o.connect(g); g.connect(out);
+  o.start(at); o.stop(at + dur + 0.05);
+}
+// Renvoie la durée du son (secondes), pour enchaîner l'annonce vocale après.
+function playAlarm(name = settings.sound.alarm, volume = settings.sound.alarmVolume, { force = false } = {}) {
+  if ((!settings.sound.enabled && !force) || name === 'none') return 0;
+  const ctx = sfxContext(); if (!ctx) return 0;
+  const out = ctx.createGain(); out.gain.value = Math.max(0, Math.min(1, volume / 100)); out.connect(ctx.destination);
+  const t = ctx.currentTime + 0.03;
+  if (name === 'bell') {
+    [0, 1.3].forEach(d => [[1, .32], [2.01, .12], [2.76, .08], [5.4, .04]].forEach(([m, g]) => sfxNote(ctx, out, 880 * m, t + d, 2.2, { gain: g })));
+    return 3.4;
+  }
+  if (name === 'chime') {
+    [0, 1.1].forEach(d => [1046.5, 1318.5, 1568, 2093].forEach((f, i) => sfxNote(ctx, out, f, t + d + i * .16, 1.3, { gain: .22, type: 'triangle' })));
+    return 2.8;
+  }
+  if (name === 'digital') {
+    [0, .7, 1.4].forEach(d => [0, .14, .28].forEach(b => sfxNote(ctx, out, 1250, t + d + b, .1, { type: 'square', gain: .09, attack: .004 })));
+    return 1.9;
+  }
+  if (name === 'gong') {
+    [[1, .4], [1.48, .18], [2.12, .12], [2.93, .06]].forEach(([m, g]) => sfxNote(ctx, out, 98 * m, t, 4.5, { gain: g, attack: .02 }));
+    return 4;
+  }
+  if (name === 'soft') {
+    [[523.25, 0], [659.25, .45], [783.99, .9]].forEach(([f, d]) => sfxNote(ctx, out, f, t + d, 1.8, { gain: .2, attack: .25 }));
+    return 2.8;
+  }
+  if (name === 'birds') {
+    [0, .22, .5, 1.2, 1.38, 1.7].forEach((d, i) => sfxNote(ctx, out, 2400 + (i % 3) * 350, t + d, .16, { gain: .12, slideTo: 3600 + (i % 2) * 500, attack: .01 }));
+    return 2.1;
+  }
+  return 0;
+}
+// Petits sons d'interface (tâche cochée, sous-tâche cochée)
+function playUiSound(kind) {
+  if (!settings.sound.enabled || !settings.sound.taskComplete) return;
+  const ctx = sfxContext(); if (!ctx) return;
+  const out = ctx.createGain(); out.gain.value = Math.max(0.05, settings.sound.alarmVolume / 100) * .8; out.connect(ctx.destination);
+  const t = ctx.currentTime + 0.01;
+  if (kind === 'complete') { sfxNote(ctx, out, 660, t, .16, { gain: .25, slideTo: 990 }); sfxNote(ctx, out, 1320, t + .1, .3, { gain: .14 }); }
+  else sfxNote(ctx, out, 1500, t, .08, { gain: .12, type: 'triangle' });
+}
+
+function renderSoundSettings() {
+  const s = settings.sound;
+  document.getElementById('soundEnabledInput').checked = !!s.enabled;
+  const sel = document.getElementById('alarmSoundInput');
+  if (!sel.options.length) sel.innerHTML = Object.entries(ALARM_SOUNDS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
+  sel.value = s.alarm;
+  document.getElementById('alarmVolumeInput').value = s.alarmVolume;
+  document.getElementById('alarmVolumeVal').textContent = s.alarmVolume + '%';
+  document.getElementById('taskSoundInput').checked = !!s.taskComplete;
+  document.getElementById('voiceVolumeInput').value = s.voiceVolume;
+  document.getElementById('voiceVolumeVal').textContent = s.voiceVolume + '%';
+  document.getElementById('soundOptions').classList.toggle('disabled', !s.enabled);
+}
+function saveSound(patch) { Object.assign(settings.sound, patch); saveSettings(); renderSoundSettings(); }
+document.getElementById('soundEnabledInput').addEventListener('change', e => saveSound({ enabled: e.target.checked }));
+document.getElementById('alarmSoundInput').addEventListener('change', e => { saveSound({ alarm: e.target.value }); playAlarm(e.target.value, settings.sound.alarmVolume, { force: true }); });
+document.getElementById('alarmVolumeInput').addEventListener('input', e => { settings.sound.alarmVolume = Number(e.target.value); document.getElementById('alarmVolumeVal').textContent = e.target.value + '%'; });
+document.getElementById('alarmVolumeInput').addEventListener('change', () => { saveSettings(); playAlarm(settings.sound.alarm, settings.sound.alarmVolume, { force: true }); });
+document.getElementById('alarmTestBtn').addEventListener('click', () => playAlarm(settings.sound.alarm, settings.sound.alarmVolume, { force: true }));
+document.getElementById('taskSoundInput').addEventListener('change', e => { saveSound({ taskComplete: e.target.checked }); playUiSound('complete'); });
+document.getElementById('voiceVolumeInput').addEventListener('input', e => { settings.sound.voiceVolume = Number(e.target.value); document.getElementById('voiceVolumeVal').textContent = e.target.value + '%'; });
+document.getElementById('voiceVolumeInput').addEventListener('change', () => saveSettings());
+
+// =====================================================================
+// SAUVEGARDES
+//  • Instantanés automatiques sur l'appareil (IndexedDB, store « backups »),
+//    un par jour, + avant chaque import / restauration (filet de sécurité).
+//  • Export / import d'un fichier JSON (fusionner ou remplacer).
+//  • Envoi automatique sur Google Drive après les modifications (optionnel).
+// =====================================================================
+const BACKUP_REASONS = { auto: 'Automatique', manual: 'Manuelle', 'before-import': 'Avant import', 'before-restore': 'Avant restauration' };
+// Réglages « données » restaurés avec les tâches (la série et l'historique de complétion)
+const DATA_SETTING_KEYS = ['completionDates', 'streak', 'lastActiveDate'];
+// Préférences restaurées seulement si on le demande
+const PREF_SETTING_KEYS = ['theme','accentPreset','fontSize','pomoDurations','pomoDailyGoal','voiceEnabled','voiceTextFocus','voiceTextBreak','sound','tasksView','notesView','currentSort'];
+let backups = [];
+let _dataDirty = false;
+let _driveAutoTimer = null;
+
+function markDataChanged(store) {
+  if (store === 'backups') return;
+  _dataDirty = true;
+  if (settings.backup?.driveAuto) {
+    clearTimeout(_driveAutoTimer);
+    _driveAutoTimer = setTimeout(driveAutoSave, 60 * 1000);
+  }
+}
+
+function exportableSettings() {
+  const out = JSON.parse(JSON.stringify(settings));
+  delete out.gdriveToken;
+  return out;
+}
+function buildBackupPayload() {
+  return {
+    _meta: { version: 4, app: 'zenith', appVersion: APP_VERSION, exportedAt: new Date().toISOString(), taskCount: tasks.length, noteCount: notes.length, sessionCount: sessions.length },
+    tasks, notes, sessions,
+    settings: exportableSettings()
+  };
+}
+
+async function loadBackups() {
+  if (!db) { backups = []; return; }
+  try { backups = (await db.getAll('backups')).sort((a, b) => b.createdAt.localeCompare(a.createdAt)); } catch (e) { backups = []; }
+}
+async function makeSnapshot(reason = 'manual') {
+  if (!db) return null;
+  const snap = {
+    id: uid(), createdAt: new Date().toISOString(), reason, appVersion: APP_VERSION,
+    counts: { tasks: tasks.length, notes: notes.length, sessions: sessions.length },
+    data: JSON.parse(JSON.stringify(buildBackupPayload()))
+  };
+  try {
+    await db.put('backups', snap);
+    await loadBackups();
+    // On garde les N plus récents
+    const extra = backups.slice(Math.max(1, Number(settings.backup.keep) || 10));
+    for (const b of extra) await db.delete('backups', b.id);
+    if (extra.length) await loadBackups();
+  } catch (e) { console.warn('[backup] snapshot', e); return null; }
+  return snap;
+}
+async function autoBackupCheck() {
+  if (!settings.backup.auto || !db) return;
+  if (!tasks.length && !notes.length && !sessions.length) return;
+  const last = settings.backup.lastAuto ? new Date(settings.backup.lastAuto).getTime() : 0;
+  if (Date.now() - last < 20 * 3600 * 1000) return;
+  const snap = await makeSnapshot('auto');
+  if (snap) { settings.backup.lastAuto = snap.createdAt; saveSettings(); renderBackupSettings(); }
+}
+
+// mode 'replace' : remplace tout ; 'merge' : ajoute ce qui manque (même id = on garde la version de l'appareil)
+async function applyBackupData(data, { mode = 'replace', withSettings = false } = {}) {
+  const merge = (current, incoming) => {
+    const ids = new Set(current.map(x => x.id));
+    return [...current, ...incoming.filter(x => !ids.has(x.id))];
+  };
+  if (Array.isArray(data.tasks)) {
+    const inc = data.tasks.map(normalizeTask);
+    tasks = mode === 'merge' ? merge(tasks, inc) : inc;
+    await dbReplaceAll('tasks', tasks);
+  }
+  if (Array.isArray(data.notes)) {
+    const inc = data.notes.map(normalizeNote);
+    notes = mode === 'merge' ? merge(notes, inc) : inc;
+    await dbReplaceAll('notes', notes);
+  }
+  if (Array.isArray(data.sessions)) {
+    const inc = data.sessions.map(normalizeSession);
+    sessions = mode === 'merge' ? merge(sessions, inc) : inc;
+    await dbReplaceAll('sessions', sessions);
+  }
+  const s = data.settings;
+  if (s && typeof s === 'object') {
+    if (Array.isArray(s.completionDates)) {
+      settings.completionDates = mode === 'merge' ? [...new Set([...settings.completionDates, ...s.completionDates])] : [...s.completionDates];
+    }
+    if (withSettings) {
+      PREF_SETTING_KEYS.forEach(k => { if (s[k] !== undefined) settings[k] = JSON.parse(JSON.stringify(s[k])); });
+      settings.sound = { ...DEFAULT_SETTINGS.sound, ...(settings.sound || {}) };
+      settings.pomoDurations = { ...DEFAULT_SETTINGS.pomoDurations, ...(settings.pomoDurations || {}) };
+      applyFontSize(settings.fontSize); applyTheme(settings.theme); applyAccent(settings.accentPreset);
+      if (!pomo.running) pomoSetMode(pomo.mode);
+    }
+    updateStreak(); saveSettings();
+  }
+  tasks.sort((a, b) => (a.sortOrder ?? 9999) - (b.sortOrder ?? 9999));
+  buildFuseIndexes(); renderAll();
+}
+
+// ── Export ──
+async function exportBackupFile(payload = buildBackupPayload(), name = `zenith-${todayStr()}.json`) {
+  const json = JSON.stringify(payload, null, 2);
+  // Dans l'APK, le téléchargement d'un blob ne fait rien : on passe par le partage Android
+  if (IS_NATIVE && navigator.canShare) {
+    try {
+      const file = new File([json], name, { type: 'application/json' });
+      if (navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'Sauvegarde Zenith' }); return; }
+    } catch (e) { if (e?.name === 'AbortError') return; }
+  }
+  const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+  const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showToast('<i class="ph ph-export" style="font-size:13px"></i> Export réussi !');
+}
+
+// ── Import : choix fusionner / remplacer ──
+let _pendingImport = null;
+function openImportDialog(data, sourceLabel) {
+  _pendingImport = data;
+  const n = k => Array.isArray(data[k]) ? data[k].length : 0;
+  const when = data._meta?.exportedAt || data._meta?.savedAt;
+  document.getElementById('importSummary').innerHTML = `
+    <div><b>${escHtml(sourceLabel)}</b>${when ? ` · ${new Date(when).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' })}` : ''}</div>
+    <div class="import-counts"><span><i class="ph ph-check-square"></i> ${n('tasks')} tâches</span><span><i class="ph ph-note-pencil"></i> ${n('notes')} notes</span><span><i class="ph ph-timer"></i> ${n('sessions')} sessions</span></div>
+    <div class="import-now">Sur cet appareil : ${tasks.length} tâches, ${notes.length} notes, ${sessions.length} sessions.</div>`;
+  document.getElementById('importSettingsRow').style.display = data.settings ? 'flex' : 'none';
+  document.getElementById('importSettingsInput').checked = false;
+  openModal('importModal');
+}
+async function runPendingImport(mode) {
+  const data = _pendingImport; if (!data) return;
+  _pendingImport = null;
+  closeModal('importModal');
+  await makeSnapshot('before-import');
+  await applyBackupData(data, { mode, withSettings: document.getElementById('importSettingsInput').checked });
+  renderBackupSettings();
+  showToast(mode === 'merge'
+    ? '<i class="ph ph-git-merge" style="font-size:13px"></i> Fusion réussie (sauvegarde faite avant)'
+    : '<i class="ph ph-download-simple" style="font-size:13px"></i> Données remplacées (sauvegarde faite avant)', 3500);
+}
+document.getElementById('importMergeBtn').addEventListener('click', () => runPendingImport('merge'));
+document.getElementById('importReplaceBtn').addEventListener('click', () => runPendingImport('replace'));
+
+function readImportFile(file) {
+  const reader = new FileReader();
+  reader.onload = () => {
+    let data;
+    try { data = JSON.parse(reader.result); }
+    catch { showToast('<i class="ph ph-x-circle" style="font-size:13px"></i> JSON invalide'); return; }
+    const errors = validateImportData(data);
+    if (errors.length) {
+      showToast(`<i class="ph ph-warning" style="font-size:13px"></i> Fichier refusé : ${escHtml(errors.slice(0, 2).join(' · '))}${errors.length > 2 ? '…' : ''}`, 5000);
+      return;
+    }
+    openImportDialog(data, file.name);
+  };
+  reader.readAsText(file);
+}
+
+// ── Liste des sauvegardes dans les Paramètres ──
+function fmtBackupDate(iso) {
+  return new Date(iso).toLocaleString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+function renderBackupSettings() {
+  const b = settings.backup;
+  const el = id => document.getElementById(id);
+  if (!el('backupAutoInput')) return;
+  el('backupAutoInput').checked = !!b.auto;
+  el('backupKeepInput').value = String(b.keep);
+  el('backupDriveAutoInput').checked = !!b.driveAuto;
+  el('backupDriveHint').textContent = b.lastDrive ? `Dernier envoi sur Drive : ${fmtBackupDate(b.lastDrive)}` : (gdriveConnected || IS_NATIVE ? 'Envoi 1 minute après la dernière modification.' : 'Connecte Google Drive (section Sync cloud) pour l’activer.');
+  const list = el('backupList');
+  if (!backups.length) { list.innerHTML = '<div class="backup-empty">Aucune sauvegarde sur cet appareil pour l’instant.</div>'; return; }
+  list.innerHTML = backups.map(bk => `
+    <div class="backup-item" data-id="${bk.id}">
+      <div class="backup-info">
+        <div class="backup-date">${fmtBackupDate(bk.createdAt)}</div>
+        <div class="backup-meta">${BACKUP_REASONS[bk.reason] || bk.reason} · ${bk.counts.tasks} tâches · ${bk.counts.notes} notes</div>
+      </div>
+      <button class="task-action-btn" title="Restaurer" onclick="wRestoreBackup('${bk.id}', this)"><i class="ph ph-arrow-counter-clockwise"></i></button>
+      <button class="task-action-btn" title="Télécharger" onclick="wDownloadBackup('${bk.id}')"><i class="ph ph-download-simple"></i></button>
+      <button class="task-action-btn" title="Supprimer" onclick="wDeleteBackup('${bk.id}')"><i class="ph ph-trash"></i></button>
+    </div>`).join('');
+}
+// Restauration en deux temps : 1er appui = « Confirmer ? », 2e appui = restaure
+window.wRestoreBackup = async (id, btn) => {
+  const bk = backups.find(b => b.id === id); if (!bk) return;
+  if (!btn.classList.contains('confirm')) {
+    btn.classList.add('confirm'); btn.innerHTML = '<span style="font-size:.7rem;font-weight:700">OK ?</span>';
+    setTimeout(() => { if (btn.isConnected) { btn.classList.remove('confirm'); btn.innerHTML = '<i class="ph ph-arrow-counter-clockwise"></i>'; } }, 3000);
+    return;
+  }
+  await makeSnapshot('before-restore');
+  await applyBackupData(bk.data, { mode: 'replace' });
+  renderBackupSettings();
+  showToast(`<i class="ph ph-arrow-counter-clockwise" style="font-size:13px"></i> Restauré : ${fmtBackupDate(bk.createdAt)}`, 3500);
+};
+window.wDownloadBackup = id => {
+  const bk = backups.find(b => b.id === id);
+  if (bk) exportBackupFile(bk.data, `zenith-${bk.createdAt.slice(0, 16).replace(/[T:]/g, '-')}.json`);
+};
+window.wDeleteBackup = async id => {
+  if (!db) return;
+  await db.delete('backups', id);
+  await loadBackups(); renderBackupSettings();
+};
+
+document.getElementById('backupNowBtn').addEventListener('click', async () => {
+  const snap = await makeSnapshot('manual');
+  renderBackupSettings();
+  showToast(snap ? '<i class="ph ph-floppy-disk" style="font-size:13px"></i> Sauvegarde enregistrée sur l’appareil' : '<i class="ph ph-warning" style="font-size:13px"></i> Sauvegarde impossible');
+});
+document.getElementById('backupExportBtn').addEventListener('click', () => exportBackupFile());
+document.getElementById('backupImportBtn').addEventListener('click', () => document.getElementById('importFileInput').click());
+document.getElementById('backupAutoInput').addEventListener('change', e => { settings.backup.auto = e.target.checked; saveSettings(); autoBackupCheck(); });
+document.getElementById('backupKeepInput').addEventListener('change', async e => {
+  settings.backup.keep = Number(e.target.value); saveSettings();
+  const extra = backups.slice(settings.backup.keep);
+  for (const b of extra) await db?.delete('backups', b.id);
+  await loadBackups(); renderBackupSettings();
+});
+document.getElementById('backupDriveAutoInput').addEventListener('change', e => {
+  settings.backup.driveAuto = e.target.checked; saveSettings(); renderBackupSettings();
+  if (e.target.checked && !gdriveConnected && !IS_NATIVE) showToast('<i class="ph ph-info" style="font-size:13px"></i> Connecte d’abord Google Drive', 3000);
+  if (e.target.checked && _dataDirty) driveAutoSave();
+});
+
+// ── Envoi automatique sur Drive ──
+async function driveAutoSave() {
+  if (!settings.backup.driveAuto || !GDRIVE.CLIENT_ID) return;
+  if (!gdriveToken && IS_NATIVE) {
+    // Sur Android, le jeton se renouvelle sans fenêtre si le compte a déjà autorisé Drive
+    try {
+      const { token } = await googleAccessToken(GDRIVE.SCOPES, { silent: true });
+      gdriveToken = token; gdriveConnected = true; updateSyncUI();
+    } catch (e) { return; }
+  }
+  if (!gdriveToken) return;
+  const ok = await gdriveUpload({ silent: true });
+  if (ok) { _dataDirty = false; settings.backup.lastDrive = new Date().toISOString(); saveSettings(); renderBackupSettings(); }
+}
+
+function initBackups() {
+  loadBackups().then(() => { renderBackupSettings(); autoBackupCheck(); });
+  setInterval(autoBackupCheck, 60 * 60 * 1000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      autoBackupCheck();
+      // On quitte l'app : on n'attend pas la minute pour envoyer sur Drive
+      if (settings.backup.driveAuto && _dataDirty) { clearTimeout(_driveAutoTimer); driveAutoSave(); }
+    }
+  });
+}
 
 // ===================== RENDER ALL =====================
 function renderAll() {
@@ -2599,15 +3330,12 @@ async function driveFindFile() {
 }
 
 // ── Upload (sauvegarde) ───────────────────────────────────────────────
-async function gdriveUpload() {
-  if (!gdriveToken) { showToast('<i class="ph ph-warning"></i> Non connecté'); return; }
+async function gdriveUpload({ silent = false } = {}) {
+  if (typeof silent !== 'boolean') silent = false; // appelé directement comme gestionnaire de clic
+  if (!gdriveToken) { if (!silent) showToast('<i class="ph ph-warning"></i> Non connecté'); return false; }
   setSyncStatus('syncing', 'Sauvegarde en cours…');
   try {
-    const payload = JSON.stringify({
-      _meta: { version:3, savedAt: new Date().toISOString(), appVersion: 'zenith-v3' },
-      settings: { ...settings, gdriveToken: undefined },
-      tasks, notes, sessions
-    }, null, 2);
+    const payload = JSON.stringify({ ...buildBackupPayload(), _meta: { ...buildBackupPayload()._meta, savedAt: new Date().toISOString() } }, null, 2);
 
     // Chercher fichier existant
     if (!gdriveFileId) {
@@ -2636,10 +3364,13 @@ async function gdriveUpload() {
       gdriveFileId = j.id;
     }
     setSyncStatus('connected', 'Sauvegardé · ' + new Date().toLocaleTimeString('fr-FR', {hour:'2-digit',minute:'2-digit'}));
-    showToast('<i class="ph ph-cloud-check"></i> Sauvegardé sur Google Drive');
+    if (!silent) showToast('<i class="ph ph-cloud-check"></i> Sauvegardé sur Google Drive');
+    settings.backup.lastDrive = new Date().toISOString(); saveSettings();
+    return true;
   } catch(e) {
     setSyncStatus('error', 'Erreur : ' + e.message);
-    showToast('<i class="ph ph-x-circle"></i> Échec sauvegarde');
+    if (!silent) showToast('<i class="ph ph-x-circle"></i> Échec sauvegarde');
+    return false;
   }
 }
 
@@ -2660,11 +3391,10 @@ async function gdriveDownload() {
     const errors = validateImportData(data);
     if (errors.length) { setSyncStatus('error', 'Données invalides'); showToast('<i class="ph ph-warning"></i> Fichier cloud invalide'); return; }
 
-    if (Array.isArray(data.tasks))    { tasks    = data.tasks.map(normalizeTask);    await dbBulkPut('tasks',    tasks); }
-    if (Array.isArray(data.notes))    { notes    = data.notes.map(normalizeNote);    await dbBulkPut('notes',    notes); }
-    if (Array.isArray(data.sessions)) { sessions = data.sessions.map(normalizeSession); await dbBulkPut('sessions', sessions); }
-
-    buildFuseIndexes(); renderAll();
+    // Filet de sécurité : instantané local avant d'écraser les données
+    await makeSnapshot('before-restore');
+    await applyBackupData(data, { mode: 'replace' });
+    renderBackupSettings();
     setSyncStatus('connected', 'Restauré · ' + new Date().toLocaleTimeString('fr-FR', {hour:'2-digit',minute:'2-digit'}));
     showToast('<i class="ph ph-cloud-arrow-down"></i> Données restaurées depuis Drive !');
   } catch(e) {
@@ -3037,6 +3767,12 @@ async function initApp() {
     setTimeout(() => showToast(`<i class="ph ph-sparkle" style="font-size:13px"></i> Zenith mis à jour en v${APP_VERSION}`, 4000), 800);
   }
   localStorage.setItem('zenith_last_version', APP_VERSION);
+
+  // Volume d'ambiance mémorisé
+  document.getElementById('volumeSlider').value = settings.sound.ambientVolume;
+
+  // Sauvegardes automatiques sur l'appareil
+  initBackups();
 
   // Google Tasks (Gemini), agenda du téléphone, boîte de réception Android
   initExternalInputs();

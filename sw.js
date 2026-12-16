@@ -4,7 +4,7 @@
 //          → les fetch qui échouent reçoivent un vrai 503, pas un 200 trompeur
 // =====================================================================
 
-const CACHE_NAME  = 'zenith-3.2.0';  // ← suit la version de l'app (scripts/bump-version.mjs) → force le rechargement à chaque release
+const CACHE_NAME  = 'zenith-3.3.0';  // ← suit la version de l'app (scripts/bump-version.mjs) → force le rechargement à chaque release
 const SOUND_CACHE = 'zenith-sounds-v1';
 
 // Icônes à la racine (FIX 4 — plus de /icons/)
@@ -14,6 +14,7 @@ const PRECACHE_URLS = [
   '/style.css',
   '/app.js',
   '/manifest.json',
+  '/icon-96x96.png',
   '/icon-192x192.png',
   '/icon-512x512.png',
   '/favicon.ico',

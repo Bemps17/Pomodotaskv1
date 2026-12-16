@@ -13,7 +13,7 @@
 <link rel="manifest" href="/manifest.json">
 <!-- FIX 4 — Icônes à la racine, plus de /icons/ -->
 <link rel="icon" href="/favicon.ico">
-<link rel="apple-touch-icon" href="/icon-192x192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 
 <!-- Fonts -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -93,7 +93,7 @@ if ("serviceWorker" in navigator && !(window.Capacitor && window.Capacitor.isNat
 <div id="app">
   <!-- HEADER -->
   <div class="app-header">
-    <span class="app-logo">Zenith<span style="-webkit-text-fill-color:var(--accent);color:var(--accent)">.</span></span>
+    <span class="app-brand"><img src="/icon-96x96.png" alt="" class="app-logo-img" width="30" height="30"><span class="app-logo">Zenith<span style="-webkit-text-fill-color:var(--accent);color:var(--accent)">.</span></span></span>
     <div class="header-actions">
       <button class="icon-btn" id="themeToggleBtn"><i class="ph ph-moon"></i></button>
       <button class="icon-btn" id="settingsBtn"><i class="ph ph-gear"></i></button>
@@ -165,10 +165,16 @@ if ("serviceWorker" in navigator && !(window.Capacitor && window.Capacitor.isNat
 
     <!-- TASKS -->
     <div class="tab-panel active" id="panel-tasks">
-      <div class="search-bar">
-        <i class="ph ph-magnifying-glass" style="color:var(--text-3)"></i>
-        <input type="text" id="taskSearch" placeholder="Recherche floue…">
-        <i class="ph ph-x search-clear" id="taskSearchClear"></i>
+      <div class="tasks-toolbar">
+        <div class="search-bar">
+          <i class="ph ph-magnifying-glass" style="color:var(--text-3)"></i>
+          <input type="text" id="taskSearch" placeholder="Recherche floue…">
+          <i class="ph ph-x search-clear" id="taskSearchClear"></i>
+        </div>
+        <div class="view-toggle" role="group" aria-label="Affichage des tâches">
+          <button class="view-btn active" id="tasksViewList" title="Liste" aria-label="Liste"><i class="ph ph-list-checks" style="font-size:14px"></i></button>
+          <button class="view-btn" id="tasksViewMatrix" title="Matrice d'Eisenhower" aria-label="Matrice d'Eisenhower"><i class="ph ph-grid-four" style="font-size:14px"></i></button>
+        </div>
       </div>
       <div class="chips-row" id="sortChips">
         <span class="chip active" data-sort="manual"><i class="ph ph-hand-grabbing" style="font-size:12px"></i> Manuel</span>
@@ -179,6 +185,7 @@ if ("serviceWorker" in navigator && !(window.Capacitor && window.Capacitor.isNat
         <span class="chip" data-sort="done"><i class="ph ph-checks" style="font-size:12px"></i> Complètes</span>
       </div>
       <div id="taskList"></div>
+      <div id="taskMatrix" class="eisenhower" style="display:none"></div>
       <div id="taskEmptyState" class="empty-state" style="display:none">
         <div class="empty-icon"><i class="ph ph-clipboard-text"></i></div>
         <p>Aucune tâche.<br>Appuie sur <b>+</b> pour commencer !</p>
@@ -349,6 +356,10 @@ if ("serviceWorker" in navigator && !(window.Capacitor && window.Capacitor.isNat
           <option value="monthly">Tous les mois</option>
         </select>
       </div>
+      <div class="input-group">
+        <label class="input-label"><i class="ph ph-grid-four"></i> Matrice d'Eisenhower</label>
+        <div class="quadrant-picker" id="quadrantPicker"></div>
+      </div>
       <label class="gcal-push-row" id="gcalPushRow" style="display:none">
         <input type="checkbox" id="taskGcalPush"> <i class="ph ph-google-logo"></i> <span id="taskGcalPushLabel">Ajouter à Google Agenda</span>
       </label>
@@ -363,7 +374,7 @@ if ("serviceWorker" in navigator && !(window.Capacitor && window.Capacitor.isNat
         <textarea class="input" id="taskNotesInput" rows="2" placeholder="Détails optionnels…"></textarea>
       </div>
       <div class="input-group">
-        <label class="input-label">Sous-tâches</label>
+        <label class="input-label">Sous-tâches <span class="input-hint">appui long pour modifier</span></label>
         <div id="subtasksList"></div>
         <div style="display:flex;gap:7px;margin-top:8px">
           <input type="text" class="input" id="subtaskInput" placeholder="Ajouter une sous-tâche…" style="flex:1" autocomplete="off">
@@ -374,6 +385,7 @@ if ("serviceWorker" in navigator && !(window.Capacitor && window.Capacitor.isNat
         <button class="btn-primary" id="saveTaskBtn" style="flex:1"><i class="ph ph-floppy-disk"></i> Enregistrer</button>
         <button class="btn-danger" id="deleteTaskBtn" style="display:none"><i class="ph ph-trash"></i> Suppr.</button>
       </div>
+      <button class="btn-ghost convert-btn" id="taskToNoteBtn" style="display:none"><i class="ph ph-note-pencil"></i> Transformer en note</button>
     </div>
   </div>
 </div>
@@ -401,6 +413,14 @@ if ("serviceWorker" in navigator && !(window.Capacitor && window.Capacitor.isNat
         <div class="md-preview" id="notePreview" style="display:none"></div>
       </div>
       <div class="input-group">
+        <label class="input-label"><i class="ph ph-check-square-offset"></i> Checklist <span class="input-hint">visible sur la note · appui long pour modifier</span></label>
+        <div id="noteChecklistList"></div>
+        <div style="display:flex;gap:7px;margin-top:8px">
+          <input type="text" class="input" id="noteChecklistInput" placeholder="Ajouter un élément…" style="flex:1" autocomplete="off">
+          <button class="btn-ghost" id="addNoteChecklistBtn" style="padding:10px 14px;flex-shrink:0"><i class="ph ph-plus"></i></button>
+        </div>
+      </div>
+      <div class="input-group">
         <label class="input-label"><i class="ph ph-tag"></i> Tags</label>
         <div class="tags-input-wrap" id="noteTagsWrap">
           <input type="text" id="noteTagInput" placeholder="Tag + Entrée…" autocomplete="off">
@@ -424,6 +444,7 @@ if ("serviceWorker" in navigator && !(window.Capacitor && window.Capacitor.isNat
         <button class="btn-primary" id="saveNoteBtn" style="flex:1"><i class="ph ph-floppy-disk"></i> Enregistrer</button>
         <button class="btn-danger" id="deleteNoteBtn" style="display:none"><i class="ph ph-trash"></i></button>
       </div>
+      <button class="btn-ghost convert-btn" id="noteToTaskBtn" style="display:none"><i class="ph ph-check-square"></i> Transformer en tâche</button>
     </div>
   </div>
 </div>
@@ -472,21 +493,74 @@ if ("serviceWorker" in navigator && !(window.Capacitor && window.Capacitor.isNat
         </div>
       </div>
 
-      <!-- Voice announcements (repris de Chronorganizer) -->
+      <!-- Sons -->
       <div class="settings-section">
-        <div class="settings-section-title"><i class="ph ph-speaker-high" style="font-size:13px"></i> Annonces vocales</div>
+        <div class="settings-section-title"><i class="ph ph-speaker-high" style="font-size:13px"></i> Sons</div>
         <label class="settings-toggle-row">
-          <input type="checkbox" id="voiceEnabledInput"> Annoncer la fin des sessions Pomodoro
+          <input type="checkbox" id="soundEnabledInput"> Activer les sons (alarme, tâches, annonces)
         </label>
-        <div class="input-group" style="margin-top:10px">
-          <label class="input-label">Fin du focus</label>
-          <input type="text" class="input" id="voiceTextFocusInput">
+        <div id="soundOptions" class="sound-options">
+          <div class="input-group" style="margin-top:12px">
+            <label class="input-label"><i class="ph ph-bell-ringing"></i> Alarme de fin de session</label>
+            <div style="display:flex;gap:7px">
+              <select class="input" id="alarmSoundInput" style="flex:1"></select>
+              <button class="btn-ghost" id="alarmTestBtn" style="padding:9px 12px;flex-shrink:0" aria-label="Écouter"><i class="ph ph-play"></i></button>
+            </div>
+          </div>
+          <div class="range-row">
+            <i class="ph ph-speaker-low"></i>
+            <input type="range" id="alarmVolumeInput" min="0" max="100" step="5" style="flex:1">
+            <span class="range-val" id="alarmVolumeVal">70%</span>
+          </div>
+          <label class="settings-toggle-row" style="margin-top:10px">
+            <input type="checkbox" id="taskSoundInput"> Petit son quand je coche une tâche ou une sous-tâche
+          </label>
+          <div class="settings-subtitle"><i class="ph ph-microphone"></i> Annonces vocales</div>
+          <label class="settings-toggle-row">
+            <input type="checkbox" id="voiceEnabledInput"> Annoncer la fin des sessions Pomodoro
+          </label>
+          <div class="range-row">
+            <i class="ph ph-speaker-low"></i>
+            <input type="range" id="voiceVolumeInput" min="0" max="100" step="5" style="flex:1">
+            <span class="range-val" id="voiceVolumeVal">100%</span>
+          </div>
+          <div class="input-group" style="margin-top:10px">
+            <label class="input-label">Fin du focus</label>
+            <input type="text" class="input" id="voiceTextFocusInput">
+          </div>
+          <div class="input-group">
+            <label class="input-label">Fin de la pause</label>
+            <input type="text" class="input" id="voiceTextBreakInput">
+          </div>
+          <button class="btn-ghost" id="voiceTestBtn" style="font-size:.8rem;padding:7px 12px"><i class="ph ph-play"></i> Tester la voix</button>
+          <div class="settings-help">Le volume de l'ambiance (pluie, forêt…) se règle dans l'onglet Focus et est mémorisé.</div>
         </div>
-        <div class="input-group">
-          <label class="input-label">Fin de la pause</label>
-          <input type="text" class="input" id="voiceTextBreakInput">
+      </div>
+
+      <!-- Sauvegardes -->
+      <div class="settings-section">
+        <div class="settings-section-title"><i class="ph ph-floppy-disk" style="font-size:13px"></i> Sauvegardes</div>
+        <div class="backup-actions">
+          <button class="btn-ghost" id="backupNowBtn"><i class="ph ph-floppy-disk"></i> Sauvegarder</button>
+          <button class="btn-ghost" id="backupExportBtn"><i class="ph ph-export"></i> Exporter</button>
+          <button class="btn-ghost" id="backupImportBtn"><i class="ph ph-download-simple"></i> Importer</button>
         </div>
-        <button class="btn-ghost" id="voiceTestBtn" style="font-size:.8rem;padding:7px 12px"><i class="ph ph-play"></i> Tester</button>
+        <label class="settings-toggle-row" style="margin-top:12px">
+          <input type="checkbox" id="backupAutoInput"> Sauvegarde automatique chaque jour sur cet appareil
+        </label>
+        <div class="range-row" style="margin-top:8px">
+          <span style="font-size:.8rem;color:var(--text-2);flex:1">Sauvegardes conservées</span>
+          <select class="input" id="backupKeepInput" style="width:auto;padding:6px 10px;font-size:.8rem">
+            <option value="5">5</option><option value="10">10</option><option value="20">20</option><option value="30">30</option>
+          </select>
+        </div>
+        <label class="settings-toggle-row" style="margin-top:10px">
+          <input type="checkbox" id="backupDriveAutoInput"> Envoyer automatiquement sur Google Drive après mes modifications
+        </label>
+        <div class="settings-help" id="backupDriveHint"></div>
+        <div class="settings-subtitle"><i class="ph ph-clock-counter-clockwise"></i> Sur cet appareil</div>
+        <div id="backupList" class="backup-list"></div>
+        <div class="settings-help">Une sauvegarde est aussi faite juste avant chaque import ou restauration : tu peux toujours revenir en arrière.</div>
       </div>
 
       <!-- Font size -->
@@ -582,6 +656,7 @@ if ("serviceWorker" in navigator && !(window.Capacitor && window.Capacitor.isNat
       </div>
 
       <div class="app-version-row">
+        <img src="/icon-192x192.png" alt="Logo Zenith" class="about-logo" width="64" height="64"><br>
         Zenith <span id="appVersion"></span> ·
         <a href="https://github.com/Bemps17/Pomodotaskv1/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Nouveautés</a>
       </div>
@@ -598,6 +673,26 @@ if ("serviceWorker" in navigator && !(window.Capacitor && window.Capacitor.isNat
         </div>
       </div>
 
+    </div>
+  </div>
+</div>
+
+<!-- IMPORT MODAL -->
+<div class="modal-overlay" id="importModal">
+  <div class="sheet">
+    <div class="sheet-handle"></div>
+    <div class="sheet-header">
+      <span class="sheet-title"><i class="ph ph-download-simple"></i> Importer une sauvegarde</span>
+      <button class="sheet-close-btn" onclick="closeModal('importModal')" aria-label="Fermer"><i class="ph ph-x"></i></button>
+    </div>
+    <div class="sheet-body">
+      <div class="import-summary" id="importSummary"></div>
+      <label class="settings-toggle-row" id="importSettingsRow" style="margin:12px 0">
+        <input type="checkbox" id="importSettingsInput"> Restaurer aussi les réglages (thème, sons, durées…)
+      </label>
+      <button class="btn-primary full-width" id="importMergeBtn" style="justify-content:center;margin-bottom:8px"><i class="ph ph-git-merge"></i> Fusionner avec mes données</button>
+      <button class="btn-danger full-width" id="importReplaceBtn" style="justify-content:center;width:100%"><i class="ph ph-swap"></i> Remplacer mes données</button>
+      <div class="settings-help" style="margin-top:10px">Fusionner ajoute ce qui manque sans rien supprimer. Remplacer efface les données actuelles. Dans les deux cas, une sauvegarde est faite avant.</div>
     </div>
   </div>
 </div>
