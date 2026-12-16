@@ -29,6 +29,13 @@ Version « Aujourd'hui et Material You » : l'app s'ouvre sur ta journée et pre
 - **Glisser-déposer dans l'agenda (semaine)** : une tâche déposée sur un autre jour prend cette date, et une tâche
   de « À planifier » peut être glissée sur un jour. Sur mobile, appui long pour saisir la tâche.
 
+### Corrigé
+- **Ambiances sonores du focus** : on n'entendait que la synthèse, car les adresses des enregistrements Freesound
+  étaient fausses (introuvables). Les 7 ambiances (pluie, orage, forêt, feu, café, vagues, espace) sont maintenant
+  de vrais enregistrements libres de droits (CC0) **intégrés à l'app**, en boucle sans couture et au même volume.
+  Ils marchent sans réseau : dans l'APK directement, et sur la PWA après la première écoute. La synthèse ne sert
+  plus qu'en secours. Crédits dans `sounds/ambiences/CREDITS.md`.
+
 ### Accessibilité
 - Les fenêtres (tâche, note…) gardent le focus clavier, se ferment avec Échap et rendent le focus au bouton d'origine.
 - Cases à cocher annoncées aux lecteurs d'écran et utilisables au clavier (Espace/Entrée), boutons-icônes nommés.

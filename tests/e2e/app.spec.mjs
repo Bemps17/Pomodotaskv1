@@ -2,7 +2,7 @@
 import { test, expect } from '@playwright/test';
 
 // Échoue sur toute erreur JavaScript non rattrapée et toute violation de la CSP.
-// (Les services Google et Freesound peuvent être injoignables en CI : leurs erreurs réseau sont ignorées.)
+// (Les services Google peuvent être injoignables en CI : leurs erreurs réseau sont ignorées.)
 function watchErrors(page) {
   const errors = [];
   page.on('pageerror', e => errors.push(`pageerror: ${e.message}`));

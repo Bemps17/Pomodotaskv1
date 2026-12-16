@@ -19,7 +19,7 @@ Application de productivité offline-first : gestion de tâches, timer Pomodoro,
 - **Stats** — graphiques de productivité, streak, répartition par catégorie
 - **Sons** — alarme de fin de session au choix, son de tâche cochée, volumes ; annonces vocales personnalisables
 - **Sauvegardes** — automatiques sur l'appareil, export / import (fusionner ou remplacer), envoi auto sur Google Drive
-- **Ambiance sonore** — 7 ambiances synthétisées (hors ligne) + enregistrements réels Freesound quand le réseau le permet, ou un fichier audio à soi
+- **Ambiance sonore** — 7 vrais enregistrements libres de droits (pluie, orage, forêt, feu, café, vagues, espace) intégrés à l'app et disponibles hors ligne, ou un fichier audio à soi
 - **Cloud Sync** — sauvegarde JSON sur Google Drive (optionnel)
 - **PWA** — installable, 100% offline grâce au Service Worker
 - **App Android** — via Capacitor : agenda du téléphone, partage vers Zenith, raccourcis, import Google Tasks (ce que tu dictes à Gemini). Voir [ANDROID.md](ANDROID.md)
@@ -126,6 +126,10 @@ donc la PWA et l'APK démarrent hors ligne. Les versions sont figées dans `pack
 Tous les sons passent par `sounds.js` (`window.SoundBank`) : catalogue des ambiances, alarmes et sons d'interface,
 un seul AudioContext, volumes, fichier audio local et annonces vocales. Pour ajouter un son, on ajoute une entrée
 dans `AMBIENCES`, `ALARMS` ou `UI_SOUNDS` : les boutons et la liste des alarmes se mettent à jour seuls.
+
+Les ambiances sont de vrais enregistrements CC0 dans `sounds/ambiences/` (crédits et méthode dans
+`sounds/ambiences/CREDITS.md`). Ils sont embarqués dans l'APK et mis en cache par le service worker à la première
+écoute sur la PWA ; la synthèse Web Audio ne sert qu'en secours.
 
 ## 🛠 Stack technique
 

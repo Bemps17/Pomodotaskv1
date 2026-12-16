@@ -16,4 +16,6 @@ mkdirSync(out);
 for (const f of files) cpSync(join(root, f), join(out, f));
 // Bibliothèques, polices et icônes locales (scripts/vendor-libs.mjs)
 cpSync(join(root, 'vendor'), join(out, 'vendor'), { recursive: true });
-console.log(`www/ : ${files.length} fichiers + vendor/ copiés`);
+// Ambiances enregistrées : embarquées dans l'APK, donc toujours disponibles
+cpSync(join(root, 'sounds'), join(out, 'sounds'), { recursive: true });
+console.log(`www/ : ${files.length} fichiers + vendor/ et sounds/ copiés`);

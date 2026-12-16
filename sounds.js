@@ -498,23 +498,24 @@ function soundSpace() {
 
 // =====================================================================
 // CATALOGUE — une entrée par son
-// ambiances : synth = synthèse Web Audio (toujours dispo, hors ligne)
-//             files = enregistrements réels (Freesound, CC0), essayés
-//                     d'abord ; mis en cache par le service worker
+// ambiances : files = vrais enregistrements embarqués dans l'app (sounds/ambiences/,
+//                     CC0, voir sounds/ambiences/CREDITS.md), mis en boucle sans couture ;
+//                     gardés en cache par le service worker au premier lancement
+//             synth = synthèse Web Audio, seulement si le fichier ne se charge pas
 // alarms    : sons de fin de session Pomodoro, synthétisés
 // ui        : petits sons d'interface, synthétisés
 // =====================================================================
-const FREESOUND = 'https://cdn.freesound.org/previews/';
+const AMBIENCE_DIR = 'sounds/ambiences/';
 const AMBIENCES = {
-  rain:         { label: 'Pluie',  icon: 'cloud-rain', synth: soundRain,         files: ['346/346641-hq.mp3', '531/531375-hq.mp3'] },
-  thunderstorm: { label: 'Orage',  icon: 'lightning',  synth: soundThunderstorm, files: ['72/72800-hq.mp3',   '398/398714-hq.mp3'] },
-  forest:       { label: 'Forêt',  icon: 'tree',       synth: soundForest,       files: ['416/416529-hq.mp3', '462/462362-hq.mp3'] },
-  fire:         { label: 'Feu',    icon: 'fire',       synth: soundFire,         files: ['270/270523-hq.mp3', '189/189485-hq.mp3'] },
-  cafe:         { label: 'Café',   icon: 'coffee',     synth: soundCafe,         files: ['170/170970-hq.mp3', '174/174267-hq.mp3'] },
-  waves:        { label: 'Vagues', icon: 'waves',      synth: soundWaves,        files: ['399/399934-hq.mp3', '380/380392-hq.mp3'] },
-  space:        { label: 'Espace', icon: 'planet',     synth: soundSpace,        files: ['270/270402-hq.mp3', '493/493159-hq.mp3'] },
+  rain:         { label: 'Pluie',  icon: 'cloud-rain', synth: soundRain,         files: ['rain.mp3'] },
+  thunderstorm: { label: 'Orage',  icon: 'lightning',  synth: soundThunderstorm, files: ['thunderstorm.mp3'] },
+  forest:       { label: 'Forêt',  icon: 'tree',       synth: soundForest,       files: ['forest.mp3'] },
+  fire:         { label: 'Feu',    icon: 'fire',       synth: soundFire,         files: ['fire.mp3'] },
+  cafe:         { label: 'Café',   icon: 'coffee',     synth: soundCafe,         files: ['cafe.mp3'] },
+  waves:        { label: 'Vagues', icon: 'waves',      synth: soundWaves,        files: ['waves.mp3'] },
+  space:        { label: 'Espace', icon: 'planet',     synth: soundSpace,        files: ['space.mp3'] },
 };
-Object.values(AMBIENCES).forEach(a => { a.files = a.files.map(f => FREESOUND + f); });
+Object.values(AMBIENCES).forEach(a => { a.files = a.files.map(f => AMBIENCE_DIR + f); });
 
 // Une note : oscillateur + enveloppe (attaque, décroissance exponentielle)
 function sfxNote(ctx, out, freq, at, dur, { type = 'sine', gain = 0.3, attack = 0.008, slideTo = null } = {}) {
@@ -667,7 +668,7 @@ async function playAmbient(type) {
     cfg.onEngine('local');
     return;
   }
-  // Fichiers réels d'abord (réseau ou cache du service worker), sinon synthèse
+  // Enregistrement embarqué d'abord, synthèse seulement s'il ne se charge pas
   const mode = await startRecorded(type);
   if (!mode && currentSound === type && token === playToken) startSynth(type);
 }
@@ -688,23 +689,6 @@ function setAmbientVolume(percent) {
     AC.master.gain.setValueAtTime(ambientVolume, AC.t);
   }
 }
-
-// Connexion retrouvée : la synthèse laisse place aux enregistrements
-window.addEventListener('online', async () => {
-  const type = currentSound;
-  if (!AMBIENCES[type] || activeFile) return;
-  const token = playToken;
-  try {
-    const buffer = await loadBuffer(AMBIENCES[type].files[0]);
-    if (token !== playToken || currentSound !== type) return;
-    stopAmbient(); currentSound = type;
-    setTimeout(() => {
-      if (token !== playToken || currentSound !== type) return;
-      startBuffer(buffer); cfg.onEngine('file');
-      cfg.onMessage('<i class="ph ph-wifi-high"></i> Connexion rétablie — sons réels');
-    }, 370);
-  } catch (e) {}
-});
 
 // =====================================================================
 // ALARMES, SONS D'INTERFACE, VOIX

@@ -1,7 +1,7 @@
 // Vérifie que l'app ne charge plus rien depuis un CDN : toutes les
 // bibliothèques, polices et icônes doivent venir de vendor/.
 // Seuls les services Google (connexion, Drive, Agenda, Tasks), le lien vers
-// GitHub et les enregistrements de la banque de sons sont autorisés.
+// et le lien vers GitHub sont autorisés (les ambiances sont dans sounds/).
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,7 +11,6 @@ const FILES = ['index.html', 'core.js', 'app.js', 'sounds.js', 'sw.js', 'style.c
 const ALLOWED = [
   /^accounts\.google\.com$/, /^(www|tasks)\.googleapis\.com$/,  // API Google
   /^github\.com$/,                                              // lien « Nouveautés »
-  /^cdn\.freesound\.org$/,                                      // enregistrements d'ambiance (repli : synthèse)
   /^www\.w3\.org$/,                                             // espaces de noms SVG
 ];
 const bad = [];
