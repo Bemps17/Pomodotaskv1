@@ -125,6 +125,13 @@
           <button class="view-btn" id="tasksViewMatrix" title="Matrice d'Eisenhower" aria-label="Matrice d'Eisenhower"><i class="ph ph-grid-four" style="font-size:14px"></i></button>
         </div>
       </div>
+      <form class="quick-add" id="quickAddForm" autocomplete="off">
+        <i class="ph ph-lightning" aria-hidden="true"></i>
+        <input type="text" id="quickAddInput" enterkeyhint="done" aria-label="Saisie rapide"
+          placeholder="Dentiste demain 9h30 #santé !haute">
+        <button type="submit" class="quick-add-btn" id="quickAddBtn" aria-label="Ajouter la tâche"><i class="ph ph-plus"></i></button>
+      </form>
+      <div class="quick-add-preview" id="quickAddPreview" aria-live="polite"></div>
       <div class="chips-row" id="sortChips">
         <span class="chip active" data-sort="manual"><i class="ph ph-hand-grabbing" style="font-size:12px"></i> Manuel</span>
         <span class="chip" data-sort="due"><i class="ph ph-calendar-blank" style="font-size:12px"></i> Échéance</span>
@@ -476,6 +483,37 @@
           </div>
           <button class="btn-ghost" id="voiceTestBtn" style="font-size:.8rem;padding:7px 12px"><i class="ph ph-play"></i> Tester la voix</button>
           <div class="settings-help">Le volume de l'ambiance (pluie, forêt…) se règle dans l'onglet Focus et est mémorisé.</div>
+        </div>
+      </div>
+
+      <!-- Rappels -->
+      <div class="settings-section">
+        <div class="settings-section-title"><i class="ph ph-bell" style="font-size:13px"></i> Rappels</div>
+        <div id="remindersNative">
+          <label class="settings-toggle-row">
+            <input type="checkbox" id="remindersEnabledInput"> Me rappeler les tâches qui ont une heure
+          </label>
+          <div class="range-row" style="margin-top:8px">
+            <span style="font-size:.8rem;color:var(--text-2);flex:1">Quand ?</span>
+            <select class="input" id="remindersOffsetInput" style="width:auto;padding:6px 10px;font-size:.8rem">
+              <option value="0">À l'heure</option><option value="5">5 min avant</option><option value="10">10 min avant</option>
+              <option value="15">15 min avant</option><option value="30">30 min avant</option><option value="60">1 h avant</option>
+            </select>
+          </div>
+          <label class="settings-toggle-row" style="margin-top:10px">
+            <input type="checkbox" id="morningEnabledInput"> Résumé du matin
+          </label>
+          <div class="range-row" style="margin-top:8px">
+            <span style="font-size:.8rem;color:var(--text-2);flex:1">À</span>
+            <input type="time" class="input" id="morningTimeInput" step="300" style="width:auto;padding:6px 10px;font-size:.8rem">
+          </div>
+          <button class="btn-ghost" id="remindersExactBtn" style="display:none;margin-top:10px;font-size:.8rem;padding:7px 12px">
+            <i class="ph ph-alarm"></i> Autoriser les rappels à la minute près
+          </button>
+          <div class="settings-help" id="remindersStatus"></div>
+        </div>
+        <div class="settings-help" id="remindersWebHint" style="display:none">
+          Les rappels et le résumé du matin sonnent dans l'app Android, même fermée. Installe l'APK depuis ton store pour les recevoir.
         </div>
       </div>
 

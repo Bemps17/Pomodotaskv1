@@ -14,6 +14,30 @@ Le tag `vX.Y.Z` et la release GitHub sont créés automatiquement.
 
 ## [Non publié]
 
+## [3.6.0] - 2026-12-16
+
+Version « Zenith vient à toi » : l'app te prévient au bon moment et une tâche s'ajoute en une phrase.
+
+### Ajouté
+- **Rappels Android** : une notification à l'heure d'une tâche (ou 5 min à 1 h avant, au choix), même app fermée et
+  sans réseau, avec les boutons **Fait** et **Reporter 1 h**. Les rappels suivent les modifications des tâches.
+  Réglages dans Paramètres › Rappels ; Android demande l'autorisation des notifications au premier rappel.
+  Pour qu'ils tombent à la minute près, autoriser « Alarmes et rappels » (bouton dans les réglages).
+- **Résumé du matin** (Android) : à l'heure choisie (8 h par défaut), le nombre de tâches du jour, celles en retard
+  et la première tâche avec une heure. Rien n'est envoyé un jour sans tâche.
+- **Saisie rapide** en haut de l'onglet Tâches : « Dentiste demain 9h30 #santé !haute tous les mois » remplit la date,
+  l'heure, la catégorie, la priorité et la répétition, avec un aperçu pendant la frappe. Le texte partagé vers
+  l'app Android est compris de la même façon.
+- **Boîte « À planifier »** en haut de l'agenda : les tâches sans date (dont celles reçues par partage), à placer
+  aujourd'hui ou demain en un appui.
+- **Focus depuis une tâche** : bouton minuteur sur la carte, qui ouvre le Pomodoro lié à la tâche et le lance.
+  Le temps de focus passé sur une tâche s'affiche sur sa carte.
+
+### Technique
+- Plugin `@capacitor/local-notifications`. Analyse de la saisie rapide, plan des rappels et résumé du matin dans
+  `core.js`, couverts par 18 nouveaux tests unitaires ; 7 nouveaux parcours de bout en bout, dont les rappels avec un
+  faux plugin natif.
+
 ## [3.5.0] - 2026-12-16
 
 Version « sûr et fiable » : rien de neuf à l'écran, mais des notes sans risque, une politique de sécurité stricte,
@@ -136,7 +160,8 @@ Première version publiée de Zenith (reprise de Pomotaskv1, réorganisée en pl
 - Import / export JSON avec validation, sauvegarde et restauration sur Google Drive.
 - PWA installable et utilisable hors ligne (Service Worker).
 
-[Non publié]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.5.0...HEAD
+[Non publié]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.6.0...HEAD
+[3.6.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.5.0...v3.6.0
 [3.5.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.4.0...v3.5.0
 [3.4.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.3.0...v3.4.0
 [3.3.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.2.0...v3.3.0

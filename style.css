@@ -1265,3 +1265,36 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance:none; width:17px;
 .app-brand { display:inline-flex; align-items:center; gap:9px; }
 .app-logo-img { width:30px; height:30px; border-radius:8px; flex-shrink:0; box-shadow:0 2px 8px rgba(0,0,0,.35); }
 .about-logo { width:64px; height:64px; border-radius:16px; margin-bottom:6px; box-shadow:0 4px 16px rgba(0,0,0,.35); }
+
+/* ===== SAISIE RAPIDE (3.6) ===== */
+.quick-add {
+  display:flex; align-items:center; gap:10px;
+  background:var(--surface); border:1px solid var(--border);
+  border-radius:var(--shape-full); padding:6px 6px 6px 16px; margin-bottom:6px; transition:border-color .2s;
+}
+.quick-add:focus-within { border-color:var(--accent); }
+.quick-add > i { color:var(--accent); }
+.quick-add input { flex:1; min-width:0; background:transparent; border:none; outline:none; color:var(--text-1); font-family:'DM Sans',sans-serif; font-size:.93rem; }
+.quick-add input::placeholder { color:var(--text-3); }
+.quick-add-btn {
+  width:36px; height:36px; border-radius:50%; border:none; flex-shrink:0; cursor:pointer;
+  background:var(--accent); color:#fff; display:flex; align-items:center; justify-content:center; font-size:18px;
+}
+.quick-add-btn:disabled { opacity:.35; cursor:default; }
+.quick-add-preview { display:flex; flex-wrap:wrap; gap:5px; min-height:0; margin:0 4px 10px; }
+.quick-add-preview:empty { display:none; }
+.qa-chip { font-size:.72rem; padding:2px 8px; border-radius:var(--shape-full); background:var(--surface); border:1px solid var(--border); color:var(--text-2); display:inline-flex; align-items:center; gap:4px; }
+.qa-chip.title { color:var(--text-1); font-weight:600; }
+
+/* ===== À PLANIFIER (3.6) ===== */
+.ag-inbox { padding:0; }
+.ag-inbox > summary { list-style:none; cursor:pointer; padding:14px; display:flex; align-items:center; gap:6px; }
+.ag-inbox > summary::-webkit-details-marker { display:none; }
+.ag-inbox > summary .ag-inbox-count { margin-left:auto; font-size:.75rem; color:var(--text-3); }
+.ag-inbox[open] > summary { padding-bottom:8px; }
+.ag-inbox .ag-inbox-list { padding:0 14px 14px; display:flex; flex-direction:column; gap:6px; }
+.ag-inbox .ag-item { display:flex; align-items:center; gap:6px; }
+.ag-inbox .ag-title { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+/* ===== FOCUS DEPUIS UNE TÂCHE (3.6) ===== */
+.task-badge.focus-time { color:var(--accent); }

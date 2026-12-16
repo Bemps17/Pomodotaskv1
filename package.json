@@ -1,6 +1,6 @@
 {
   "name": "zenith",
-  "version": "3.5.0",
+  "version": "3.6.0",
   "private": true,
   "engines": {
     "node": ">=24"
@@ -22,6 +22,7 @@
     "@capacitor/android": "^9.2.0",
     "@capacitor/app": "^9.0.2",
     "@capacitor/core": "^9.2.0",
+    "@capacitor/local-notifications": "9.0.0",
     "@capgo/capacitor-social-login": "^9.0.3",
     "@ebarooni/capacitor-calendar": "^9.0.0"
   },
