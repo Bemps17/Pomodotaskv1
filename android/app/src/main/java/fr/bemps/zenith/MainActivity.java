@@ -11,7 +11,8 @@ import ee.forgr.capacitor.social.login.SocialLoginPlugin;
 
 /**
  * Activité unique de Zenith.
- * - enregistre le plugin ZenithInbox (tâches reçues par partage, raccourcis, liens zenith://) ;
+ * - enregistre le plugin ZenithInbox (tâches reçues par partage, raccourcis, liens zenith://)
+ *   et ZenithTheme (couleurs dynamiques Material You) ;
  * - transmet le résultat de l'autorisation Google au plugin SocialLogin, ce qui permet de
  *   demander des scopes Google (Drive, Agenda, Tasks) depuis l'app Android.
  */
@@ -20,6 +21,7 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(ZenithInboxPlugin.class);
+        registerPlugin(ZenithThemePlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
     }

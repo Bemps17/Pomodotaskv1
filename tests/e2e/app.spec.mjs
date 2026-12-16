@@ -2,7 +2,7 @@
 import { test, expect } from '@playwright/test';
 
 // Échoue sur toute erreur JavaScript non rattrapée et toute violation de la CSP.
-// (Les services Google et Freesound peuvent être injoignables en CI : leurs erreurs réseau sont ignorées.)
+// (Les services Google peuvent être injoignables en CI : leurs erreurs réseau sont ignorées.)
 function watchErrors(page) {
   const errors = [];
   page.on('pageerror', e => errors.push(`pageerror: ${e.message}`));
@@ -16,6 +16,8 @@ async function openApp(page) {
   await page.goto('/');
   await expect(page.locator('#fabBtn')).toBeVisible();
   await page.waitForFunction(() => window.ZenithCore && document.querySelector('#taskList'));
+  // L'app s'ouvre sur « Aujourd'hui » depuis la v3.7 : ces tests partent de l'onglet Tâches
+  await page.locator('.nav-item[data-tab="tasks"]').click();
 }
 
 // Lit un store IndexedDB tel quel (y compris les éléments supprimés logiquement)

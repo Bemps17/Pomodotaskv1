@@ -4,8 +4,8 @@
 //          → les fetch qui échouent reçoivent un vrai 503, pas un 200 trompeur
 // =====================================================================
 
-const CACHE_NAME  = 'zenith-3.6.0';  // ← suit la version de l'app (scripts/bump-version.mjs) → force le rechargement à chaque release
-const SOUND_CACHE = 'zenith-sounds-v1';
+const CACHE_NAME  = 'zenith-3.7.0';  // ← suit la version de l'app (scripts/bump-version.mjs) → force le rechargement à chaque release
+const SOUND_CACHE = 'zenith-sounds-v2'; // v2 : ambiances embarquées dans l'app
 
 // App shell + bibliothèques locales (vendor/) : tout est précaché, l'app
 // démarre hors ligne dès la première visite. Plus aucun CDN.
@@ -102,9 +102,10 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // Enregistrements d'ambiance (banque de sons) → Network First, gardés en cache
-  if (url.hostname === 'cdn.freesound.org') {
-    event.respondWith(networkFirst(event.request, SOUND_CACHE));
+  // Ambiances enregistrées (sounds/ambiences/) → Cache First dans un cache à part,
+  // téléchargées une fois puis disponibles hors ligne, sans alourdir l'installation
+  if (url.origin === self.location.origin && url.pathname.includes('/sounds/ambiences/')) {
+    event.respondWith(cacheFirst(event.request, SOUND_CACHE));
     return;
   }
 

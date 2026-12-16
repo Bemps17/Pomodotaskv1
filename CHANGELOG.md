@@ -14,6 +14,39 @@ Le tag `vX.Y.Z` et la release GitHub sont créés automatiquement.
 
 ## [Non publié]
 
+## [3.7.0] - 2026-12-16
+
+Version « Aujourd'hui et Material You » : l'app s'ouvre sur ta journée et prend les couleurs de ton téléphone.
+
+### Ajouté
+- **Écran Aujourd'hui**, ouvert au lancement : les 3 priorités du jour (classées par la matrice, la priorité et
+  l'heure), la prochaine tâche ou le prochain événement, les tâches en retard avec **Tout pour aujourd'hui**
+  (annulable), le programme horaire et les sessions de focus. Un anneau montre les tâches faites sur celles du jour.
+- **Couleurs du téléphone** (Android 12 et plus) : une pastille « Système » dans Paramètres › Apparence reprend la
+  couleur d'accent de ton fond d'écran.
+- **Thème auto** qui suit le thème clair/sombre du téléphone (nouveau réglage par défaut), et option **noir pur**
+  pour les écrans AMOLED. Le bouton de thème passe par Auto → Sombre → Clair.
+- **Glisser-déposer dans l'agenda (semaine)** : une tâche déposée sur un autre jour prend cette date, et une tâche
+  de « À planifier » peut être glissée sur un jour. Sur mobile, appui long pour saisir la tâche.
+
+### Corrigé
+- **Ambiances sonores du focus** : on n'entendait que la synthèse, car les adresses des enregistrements Freesound
+  étaient fausses (introuvables). Les 7 ambiances (pluie, orage, forêt, feu, café, vagues, espace) sont maintenant
+  de vrais enregistrements libres de droits (CC0) **intégrés à l'app**, en boucle sans couture et au même volume.
+  Ils marchent sans réseau : dans l'APK directement, et sur la PWA après la première écoute. La synthèse ne sert
+  plus qu'en secours. Crédits dans `sounds/ambiences/CREDITS.md`.
+
+### Accessibilité
+- Les fenêtres (tâche, note…) gardent le focus clavier, se ferment avec Échap et rendent le focus au bouton d'origine.
+- Cases à cocher annoncées aux lecteurs d'écran et utilisables au clavier (Espace/Entrée), boutons-icônes nommés.
+- Contour de focus visible, textes secondaires plus contrastés en thème clair, pastilles de couleur de 40 px.
+- « Réduire les animations » du système respecté (pas d'animations ni de confettis).
+
+### Technique
+- Jetons de design Material 3 (`--md-sys-*`) dans `style.css`. Plugin natif `ZenithTheme` pour lire les couleurs
+  dynamiques d'Android. Plan du jour, thème et couleurs dans `core.js` (7 nouveaux tests unitaires) ; 4 nouveaux
+  parcours de bout en bout (Aujourd'hui, thème, fenêtres, glisser-déposer).
+
 ## [3.6.0] - 2026-12-16
 
 Version « Zenith vient à toi » : l'app te prévient au bon moment et une tâche s'ajoute en une phrase.
@@ -160,7 +193,8 @@ Première version publiée de Zenith (reprise de Pomotaskv1, réorganisée en pl
 - Import / export JSON avec validation, sauvegarde et restauration sur Google Drive.
 - PWA installable et utilisable hors ligne (Service Worker).
 
-[Non publié]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.6.0...HEAD
+[Non publié]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.7.0...HEAD
+[3.7.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.6.0...v3.7.0
 [3.6.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.5.0...v3.6.0
 [3.5.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.4.0...v3.5.0
 [3.4.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.3.0...v3.4.0
