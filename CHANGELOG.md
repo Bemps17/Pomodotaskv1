@@ -38,6 +38,8 @@ Le tag `vX.Y.Z` et la release GitHub sont créés automatiquement.
   optionnelle des réglages. L'export inclut maintenant les réglages et la série.
 
 ### Modifié
+- **Nouveau logo** : Z doré avec sablier, stylo plume et cadran, sur fond bleu nuit. Utilisé pour l'icône de l'app
+  Android (icône adaptative et ronde), l'écran de démarrage, les icônes PWA, le favicon, l'en-tête et les Paramètres.
 - Glisser une tâche dans « Faire maintenant » ou « Planifier » la passe en priorité haute (et l'inverse).
 - Base de données locale en version 2 (ajout des sauvegardes) : les données existantes sont reprises telles quelles.
 

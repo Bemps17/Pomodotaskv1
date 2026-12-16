@@ -13,7 +13,7 @@
 <link rel="manifest" href="/manifest.json">
 <!-- FIX 4 — Icônes à la racine, plus de /icons/ -->
 <link rel="icon" href="/favicon.ico">
-<link rel="apple-touch-icon" href="/icon-192x192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 
 <!-- Fonts -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -93,7 +93,7 @@ if ("serviceWorker" in navigator && !(window.Capacitor && window.Capacitor.isNat
 <div id="app">
   <!-- HEADER -->
   <div class="app-header">
-    <span class="app-logo">Zenith<span style="-webkit-text-fill-color:var(--accent);color:var(--accent)">.</span></span>
+    <span class="app-brand"><img src="/icon-96x96.png" alt="" class="app-logo-img" width="30" height="30"><span class="app-logo">Zenith<span style="-webkit-text-fill-color:var(--accent);color:var(--accent)">.</span></span></span>
     <div class="header-actions">
       <button class="icon-btn" id="themeToggleBtn"><i class="ph ph-moon"></i></button>
       <button class="icon-btn" id="settingsBtn"><i class="ph ph-gear"></i></button>
@@ -656,6 +656,7 @@ if ("serviceWorker" in navigator && !(window.Capacitor && window.Capacitor.isNat
       </div>
 
       <div class="app-version-row">
+        <img src="/icon-192x192.png" alt="Logo Zenith" class="about-logo" width="64" height="64"><br>
         Zenith <span id="appVersion"></span> ·
         <a href="https://github.com/Bemps17/Pomodotaskv1/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Nouveautés</a>
       </div>

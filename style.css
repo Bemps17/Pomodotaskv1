@@ -1260,3 +1260,8 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance:none; width:17px;
 .import-summary { background:var(--surface); border-radius:var(--shape-md); padding:12px; font-size:.85rem; color:var(--text-1); line-height:1.6; }
 .import-counts { display:flex; flex-wrap:wrap; gap:10px; margin:6px 0; color:var(--text-2); font-size:.8rem; }
 .import-now { font-size:.72rem; color:var(--text-3); }
+
+/* Logo (3.3.0) */
+.app-brand { display:inline-flex; align-items:center; gap:9px; }
+.app-logo-img { width:30px; height:30px; border-radius:8px; flex-shrink:0; box-shadow:0 2px 8px rgba(0,0,0,.35); }
+.about-logo { width:64px; height:64px; border-radius:16px; margin-bottom:6px; box-shadow:0 4px 16px rgba(0,0,0,.35); }
