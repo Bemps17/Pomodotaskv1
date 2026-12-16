@@ -1,0 +1,13 @@
+{
+  "idb": "8.0.4",
+  "sortablejs": "1.15.0",
+  "marked": "9.1.6",
+  "chart.js": "4.4.0",
+  "dayjs": "1.11.10",
+  "fuse.js": "7.0.0",
+  "animejs": "3.2.1",
+  "canvas-confetti": "1.9.2",
+  "@phosphor-icons/web": "2.1.1",
+  "@fontsource/syne": "5.3.1",
+  "@fontsource-variable/dm-sans": "5.3.1"
+}

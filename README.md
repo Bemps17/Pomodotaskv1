@@ -14,7 +14,7 @@ Application de productivité offline-first : gestion de tâches, timer Pomodoro,
 - **Stats** — graphiques de productivité, streak, répartition par catégorie
 - **Sons** — alarme de fin de session au choix, son de tâche cochée, volumes ; annonces vocales personnalisables
 - **Sauvegardes** — automatiques sur l'appareil, export / import (fusionner ou remplacer), envoi auto sur Google Drive
-- **Ambiance sonore** — 8 sons synthétisés (offline) + qualité HD via Freesound (online)
+- **Ambiance sonore** — 7 ambiances synthétisées (hors ligne) + enregistrements réels Freesound quand le réseau le permet, ou un fichier audio à soi
 - **Cloud Sync** — sauvegarde JSON sur Google Drive (optionnel)
 - **PWA** — installable, 100% offline grâce au Service Worker
 - **App Android** — via Capacitor : agenda du téléphone, partage vers Zenith, raccourcis, import Google Tasks (ce que tu dictes à Gemini). Voir [ANDROID.md](ANDROID.md)
@@ -74,7 +74,22 @@ La version courante est dans `package.json` (affichée aussi dans Paramètres). 
 2. Pour publier : `npm run version -- 3.2.0` (met à jour `package.json`, `app.js`, `sw.js` et date la section du CHANGELOG)
 3. Merge sur `main` : la CI crée le tag `v3.2.0` et la release GitHub
 
-`npm run check` vérifie la syntaxe JS et que tous les fichiers annoncent la même version (lancé aussi par la CI sur chaque PR).
+`npm run check` vérifie la syntaxe JS, que tous les fichiers annoncent la même version et qu'aucun CDN n'est utilisé (lancé aussi par la CI sur chaque PR).
+
+## 📦 Bibliothèques (sans CDN)
+
+Toutes les bibliothèques, polices et icônes sont servies par l'app depuis `vendor/` : rien n'est chargé depuis un CDN,
+donc la PWA et l'APK démarrent hors ligne. Les versions sont figées dans `package.json` (devDependencies).
+
+- Mettre à jour une lib : `npm install -D --save-exact <lib>@<version>`, puis `npm run vendor`, puis committer `vendor/` et `sw.js`
+- `npm run vendor` copie les fichiers depuis `node_modules/` et met à jour la liste de précache du service worker
+- La CI refuse une PR si `vendor/` n'est pas à jour ou si une URL de CDN réapparaît
+
+## 🔊 Banque de sons
+
+Tous les sons passent par `sounds.js` (`window.SoundBank`) : catalogue des ambiances, alarmes et sons d'interface,
+un seul AudioContext, volumes, fichier audio local et annonces vocales. Pour ajouter un son, on ajoute une entrée
+dans `AMBIENCES`, `ALARMS` ou `UI_SOUNDS` : les boutons et la liste des alarmes se mettent à jour seuls.
 
 ## 🛠 Stack technique
 
@@ -88,24 +103,23 @@ La version courante est dans `package.json` (affichée aussi dans Paramètres). 
 | Graphiques | Chart.js 4 |
 | Markdown | Marked.js |
 | Drag & Drop | SortableJS |
-| Audio | Web Audio API (offline) + Howler.js (online) |
+| Audio | Web Audio API natif, banque de sons `sounds.js` |
+| Polices / icônes | Syne, DM Sans (Fontsource), Phosphor Icons — servies depuis `vendor/` |
 | PWA | Service Worker, Web App Manifest |
 
 ## 📁 Structure
 
 ```
 zenith/
-├── index.html          ← App complète (single-file)
-├── manifest.json       ← PWA manifest
-├── sw.js               ← Service Worker
-├── netlify.toml        ← Config Netlify
-├── favicon.ico
-└── icons/
-    ├── icon.svg        ← Source vectorielle
-    ├── icon-192x192.png
-    ├── icon-512x512.png
-    ├── apple-touch-icon.png
-    └── ...
+├── index.html          ← Structure de l'app
+├── app.js              ← Logique de l'app
+├── sounds.js           ← Banque de sons (ambiances, alarmes, sons d'interface, voix)
+├── style.css
+├── sw.js               ← Service Worker (précache app + vendor/)
+├── vendor/             ← Bibliothèques, polices et icônes locales (npm run vendor)
+├── scripts/            ← version, vendor, build web, vérifications
+├── android/            ← Projet Capacitor (APK)
+└── icon-*.png, manifest.json, netlify.toml…
 ```
 
 ## 📝 Licence

@@ -15,67 +15,26 @@
 <link rel="icon" href="/favicon.ico">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 
-<!-- Fonts -->
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=DM+Sans:opsz,wght@9..40,300;9..40,400;9..40,500&display=swap" rel="stylesheet">
-
-<!-- Phosphor Icons -->
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/regular/style.css">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@phosphor-icons/web@2.1.1/src/fill/style.css">
-
-<!-- ── Tailwind CDN — config alignée sur le design system Zenith ── -->
-<script src="https://cdn.tailwindcss.com"></script>
-<script>
-tailwind.config = {
-  corePlugins: { preflight: false }, // Préserve le reset CSS de Zenith
-  theme: {
-    extend: {
-      fontFamily: {
-        syne: ["Syne", "sans-serif"],
-        dm:   ["DM Sans", "sans-serif"],
-      },
-      colors: {
-        "z-bg":       "var(--bg)",
-        "z-elevated": "var(--bg-elevated)",
-        "z-card":     "var(--bg-card)",
-        "z-surface":  "var(--surface)",
-        "z-accent":   "var(--accent)",
-        "z-text1":    "var(--text-1)",
-        "z-text2":    "var(--text-2)",
-        "z-text3":    "var(--text-3)",
-        "z-high":     "var(--high)",
-        "z-med":      "var(--med)",
-        "z-low":      "var(--low)",
-      },
-      borderRadius: {
-        "z-sm":   "var(--shape-sm)",
-        "z-md":   "var(--shape-md)",
-        "z-lg":   "var(--shape-lg)",
-        "z-xl":   "var(--shape-xl)",
-        "z-full": "var(--shape-full)",
-      },
-    }
-  }
-}
-</script>
+<!-- Polices et icônes servies par l'app (vendor/, généré par npm run vendor) -->
+<link rel="stylesheet" href="/vendor/fonts/fonts.css">
+<link rel="stylesheet" href="/vendor/phosphor/regular/style.css">
+<link rel="stylesheet" href="/vendor/phosphor/fill/style.css">
 
 <!-- App stylesheet -->
 <link rel="stylesheet" href="/style.css">
 
+<!-- Bibliothèques locales (vendor/) — aucun CDN : l'app et l'APK marchent hors ligne -->
 <!-- idb (sync, doit être disponible avant init) -->
-<script src="https://cdn.jsdelivr.net/npm/idb@8/build/umd.js"></script>
-
-<!-- Deferred libs -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.0/Sortable.min.js" defer></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.6/marked.min.js" defer></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js" defer></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/dayjs/1.11.10/dayjs.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/dayjs/1.11.10/locale/fr.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/dayjs/1.11.10/plugin/relativeTime.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/fuse.js/7.0.0/fuse.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/animejs/3.2.1/anime.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.2/dist/confetti.browser.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/tone@14.8.49/build/Tone.js"></script>
+<script src="/vendor/idb.umd.js"></script>
+<script src="/vendor/sortable.min.js" defer></script>
+<script src="/vendor/marked.min.js" defer></script>
+<script src="/vendor/chart.umd.min.js" defer></script>
+<script src="/vendor/dayjs.min.js"></script>
+<script src="/vendor/dayjs-locale-fr.js"></script>
+<script src="/vendor/dayjs-relativeTime.js"></script>
+<script src="/vendor/fuse.min.js"></script>
+<script src="/vendor/anime.min.js"></script>
+<script src="/vendor/confetti.browser.js"></script>
 
 <!-- Service Worker -->
 <script>
@@ -225,13 +184,6 @@ if ("serviceWorker" in navigator && !(window.Capacitor && window.Capacitor.isNat
         <div class="sound-title"><i class="ph ph-music-notes" style="font-size:12px"></i> Ambiance sonore</div>
         <div class="sound-btns">
           <button class="sound-btn" data-sound="none"><span class="sound-icon"><i class="ph ph-speaker-slash"></i></span>Silence</button>
-          <button class="sound-btn" data-sound="rain"><span class="sound-icon"><i class="ph ph-cloud-rain"></i></span>Pluie</button>
-          <button class="sound-btn" data-sound="thunderstorm"><span class="sound-icon"><i class="ph ph-lightning"></i></span>Orage</button>
-          <button class="sound-btn" data-sound="forest"><span class="sound-icon"><i class="ph ph-tree"></i></span>Forêt</button>
-          <button class="sound-btn" data-sound="fire"><span class="sound-icon"><i class="ph ph-fire"></i></span>Feu</button>
-          <button class="sound-btn" data-sound="cafe"><span class="sound-icon"><i class="ph ph-coffee"></i></span>Café</button>
-          <button class="sound-btn" data-sound="waves"><span class="sound-icon"><i class="ph ph-waves"></i></span>Vagues</button>
-          <button class="sound-btn" data-sound="space"><span class="sound-icon"><i class="ph ph-planet"></i></span>Espace</button>
           <button class="sound-btn" id="localSoundBtn" data-sound="local"><span class="sound-icon"><i class="ph ph-folder-open"></i></span><span id="localSoundLabel">Fichier…</span></button>
           <input type="file" id="localAudioInput" accept="audio/*,video/ogg" style="display:none">
         </div>
@@ -735,6 +687,7 @@ if ("serviceWorker" in navigator && !(window.Capacitor && window.Capacitor.isNat
 
 <!-- ==================== SCRIPT ==================== -->
 <!-- App JS -->
+<script src="/sounds.js" defer></script>
 <script src="/app.js" defer></script>
 </body>
 </html>

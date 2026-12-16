@@ -33,6 +33,16 @@
     Cache-Control = "public, max-age=86400"
 
 [[headers]]
+  for = "/sounds.js"
+  [headers.values]
+    Cache-Control = "public, max-age=86400"
+
+[[headers]]
+  for = "/vendor/*"
+  [headers.values]
+    Cache-Control = "public, max-age=86400"
+
+[[headers]]
   for = "/icon-*.png"
   [headers.values]
     Cache-Control = "public, max-age=604800"
