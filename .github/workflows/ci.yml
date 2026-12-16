@@ -13,5 +13,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-      - name: Syntaxe JS et cohérence de la version
+      - run: npm ci
+      - name: Syntaxe JS, cohérence de la version, aucun CDN
         run: npm run check
+      - name: vendor/ à jour avec package.json
+        run: npm run vendor -- --check

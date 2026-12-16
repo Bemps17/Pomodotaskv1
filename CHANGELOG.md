@@ -14,6 +14,26 @@ Le tag `vX.Y.Z` et la release GitHub sont créés automatiquement.
 
 ## [Non publié]
 
+## [3.4.0] - 2026-12-16
+
+### Modifié
+- **Banque de sons unique** (`sounds.js`) : ambiances, alarmes de fin de session, sons de tâche cochée et annonces
+  vocales passent par un seul module, un seul contexte audio et un seul catalogue. Les boutons d'ambiance et la liste
+  des alarmes sont générés depuis ce catalogue.
+- Les ambiances essaient d'abord les enregistrements réels (réseau ou cache), sinon la synthèse hors ligne. Un
+  enregistrement déjà chargé continue de jouer si la connexion tombe. Le badge indique RÉEL, SYNTHÈSE ou LOCAL.
+- **Plus aucun CDN** : idb, SortableJS, Marked, Chart.js, Day.js, Fuse.js, Anime.js, canvas-confetti, les icônes
+  Phosphor et les polices Syne et DM Sans sont servis par l'app (`vendor/`, versions figées dans `package.json`)
+  et précachés par le service worker. La PWA démarre hors ligne dès la première visite, et l'APK n'a plus besoin
+  du réseau pour s'afficher correctement.
+
+### Supprimé
+- Tone.js (remplacé par le Web Audio natif) et Tailwind CDN (aucune classe Tailwind n'était utilisée).
+
+### Technique
+- `npm run vendor` régénère `vendor/` et la liste de précache ; `npm run check` refuse toute URL de CDN ;
+  la CI vérifie que `vendor/` est à jour.
+
 ## [3.3.0] - 2026-12-16
 
 ### Ajouté
@@ -92,7 +112,8 @@ Première version publiée de Zenith (reprise de Pomotaskv1, réorganisée en pl
 - Import / export JSON avec validation, sauvegarde et restauration sur Google Drive.
 - PWA installable et utilisable hors ligne (Service Worker).
 
-[Non publié]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.3.0...HEAD
+[Non publié]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.4.0...HEAD
+[3.4.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.3.0...v3.4.0
 [3.3.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.2.0...v3.3.0
 [3.2.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.1.0...v3.2.0
 [3.1.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.0.0...v3.1.0

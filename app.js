@@ -6,7 +6,7 @@ let _sortableInstance = null;
 
 // ===================== CONSTANTS =====================
 // Version de l'app : à changer uniquement via `npm run version -- X.Y.Z` (voir scripts/bump-version.mjs)
-const APP_VERSION = '3.3.0';
+const APP_VERSION = '3.4.0';
 const DB_NAME = 'zenith_v3';
 const DB_VERSION = 2; // v2 (3.3.0) : store « backups » pour les sauvegardes automatiques
 const LS_SETTINGS = 'zenith_v3_settings';
@@ -756,7 +756,7 @@ window.wToggleCardSub = async (kind, ownerId, subId, event) => {
   const o = checklistOwner(kind, ownerId); if (!o) return;
   const st = o.list.find(s => s.id === subId); if (!st) return;
   st.done = !st.done;
-  if (st.done) playUiSound('tick');
+  if (st.done) SoundBank.playUi('tick');
   await saveChecklistOwner(kind, o);
 };
 window.wToggleCardExpand = key => {
@@ -909,7 +909,7 @@ window.wToggleTask = async (id, event) => {
       const h = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--accent-h'));
       confetti({ particleCount:55, spread:65, origin, colors:[`hsl(${h},100%,55%)`,`hsl(${h},100%,70%)`,`hsl(${h-15},100%,60%)`], ticks:180, gravity:1.1, scalar:.9 });
     }
-    playUiSound('complete');
+    SoundBank.playUi('complete');
     showToast('<i class="ph ph-confetti" style="font-size:13px"></i> Tâche accomplie !');
     const next = spawnNextOccurrence(task);
     if (next) {
@@ -1030,7 +1030,7 @@ document.getElementById('pomoPlayBtn').addEventListener('click', () => pomo.runn
 document.getElementById('pomoResetBtn').addEventListener('click', () => { stopPomo(); pomoSetMode(pomo.mode); });
 
 function startPomo() {
-  sfxContext(); // débloque l'audio pendant le geste de l'utilisateur, pour l'alarme de fin
+  SoundBank.unlock(); // débloque l'audio pendant le geste de l'utilisateur, pour l'alarme de fin
   pomo.running = true;
   document.getElementById('pomoPlayIcon').className = 'ph-fill ph-pause';
   document.getElementById('pomoPlayIcon').style.fontSize = '26px';
@@ -1059,9 +1059,7 @@ async function onPomoComplete() {
   await dbPut('sessions', session);
   if (pomo.mode === 'focus') pomo.sessionCount++;
   updateSessionDots(); renderPomoHistory();
-  const alarmSec = playAlarm();
-  const text = pomo.mode === 'focus' ? settings.voiceTextFocus : settings.voiceTextBreak;
-  setTimeout(() => speak(text), Math.min(alarmSec, 2.5) * 1000);
+  SoundBank.announce(pomo.mode === 'focus' ? settings.voiceTextFocus : settings.voiceTextBreak);
   if (pomo.mode === 'focus' && window.confetti) confetti({ particleCount:40, spread:50, origin:{x:.5,y:.4}, ticks:150 });
   showToast(pomo.mode==='focus' ? '<i class="ph ph-star" style="font-size:13px"></i> Session terminée !' : '<i class="ph ph-coffee" style="font-size:13px"></i> Pause terminée !');
   if (pomo.mode === 'focus') { if (pomo.sessionCount%4===0) pomoSetMode('long'); else pomoSetMode('short'); }
@@ -1132,778 +1130,71 @@ document.getElementById('immersiveExitBtn').addEventListener('click', () => {
   document.exitFullscreen?.().catch(() => {});
 });
 
-// ===================== WEB AUDIO =====================
 // =====================================================================
-// MOTEUR AUDIO — Web Audio API Pure Synthesis (100% offline)
-// Aucune dépendance réseau. 8 ambiances générées algorithmiquement.
+// SONS — tout est joué par la banque de sons (sounds.js → window.SoundBank).
+// Ici : seulement le branchement de l'interface (boutons, curseurs, fichier).
 // =====================================================================
-
-const AC = {
-  ctx: null,
-  master: null,    // GainNode master (volume slider)
-  limiter: null,   // DynamicsCompressor anti-clip
-
-  init() {
-    if (this.ctx) return;
-    this.ctx     = new (window.AudioContext || window.webkitAudioContext)();
-    this.limiter = this.ctx.createDynamicsCompressor();
-    this.limiter.threshold.value = -3;
-    this.limiter.knee.value      = 3;
-    this.limiter.ratio.value     = 20;
-    this.limiter.attack.value    = 0.001;
-    this.limiter.release.value   = 0.25;
-    this.limiter.connect(this.ctx.destination);
-    this.master = this.ctx.createGain();
-    this.master.connect(this.limiter);
-  },
-
-  resume() {
-    if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
-  },
-
-  get t() { return this.ctx ? this.ctx.currentTime : 0; },
-};
-
-// ── État global ───────────────────────────────────────────────────────
-let currentSound  = 'none';
-let activeNodes   = [];   // noeuds Web Audio → cleanup au changement
-let activeTimers  = [];   // setTimeout IDs → cleanup
-let activeTonePlayer = null; // instance Tone.Player courante (mode online / local)
-let localFileUrl  = null; // ObjectURL du fichier audio local chargé
-let localFileName = '';   // nom affiché dans le bouton
-
-function getVol() { return parseInt(document.getElementById('volumeSlider').value) / 100; }
-
-// ── Helpers de synthèse ───────────────────────────────────────────────
-
-/** Générateur de bruit : white | pink | brown */
-function makeNoise(type = 'pink', durationSec = 30) {
-  const sr  = AC.ctx.sampleRate;
-  const len = Math.ceil(sr * durationSec);
-  const buf = AC.ctx.createBuffer(2, len, sr);
-  for (let ch = 0; ch < 2; ch++) {
-    const d = buf.getChannelData(ch);
-    if (type === 'white') {
-      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
-    } else if (type === 'pink') {
-      // Algoritme Voss-McCartney simplifié
-      let b0=0,b1=0,b2=0,b3=0,b4=0,b5=0,b6=0;
-      for (let i = 0; i < len; i++) {
-        const w = Math.random() * 2 - 1;
-        b0=.99886*b0+w*.0555179; b1=.99332*b1+w*.0750759;
-        b2=.96900*b2+w*.1538520; b3=.86650*b3+w*.3104856;
-        b4=.55000*b4+w*.5329522; b5=-.7616*b5-w*.0168980;
-        d[i] = (b0+b1+b2+b3+b4+b5+b6+w*.5362) * 0.11;
-        b6 = w * 0.115926;
-      }
-    } else if (type === 'brown') {
-      let last = 0;
-      for (let i = 0; i < len; i++) {
-        const w = Math.random() * 2 - 1;
-        last = (last + 0.02 * w) / 1.02;
-        d[i] = last * 3.5;
-      }
+SoundBank.configure({
+  settings: () => settings,
+  onMessage: html => showToast(html),
+  onEngine: mode => {
+    let tag = document.getElementById('soundEngineTag');
+    if (!mode) { tag?.remove(); return; }
+    if (!tag) {
+      tag = document.createElement('span');
+      tag.id = 'soundEngineTag';
+      tag.style.cssText = 'font-size:.62rem;padding:2px 7px;border-radius:20px;font-weight:600;letter-spacing:.4px;margin-left:8px;vertical-align:middle;transition:all .3s';
+      document.querySelector('.sound-title')?.appendChild(tag);
     }
-  }
-  const src = AC.ctx.createBufferSource();
-  src.buffer = buf;
-  src.loop   = true;
-  return src;
-}
-
-/** Filtre passe-bande/bas/haut rapide */
-function makeFilter(type, freq, Q = 1) {
-  const f = AC.ctx.createBiquadFilter();
-  f.type            = type;
-  f.frequency.value = freq;
-  f.Q.value         = Q;
-  return f;
-}
-
-/** Gain simple */
-function makeGain(val = 1) {
-  const g = AC.ctx.createGain();
-  g.gain.value = val;
-  return g;
-}
-
-/** LFO qui module un AudioParam */
-function makeLFO(freq, depth, targetParam) {
-  const lfo = AC.ctx.createOscillator();
-  const lfoG = AC.ctx.createGain();
-  lfo.type            = 'sine';
-  lfo.frequency.value = freq;
-  lfoG.gain.value     = depth;
-  lfo.connect(lfoG);
-  lfoG.connect(targetParam);
-  lfo.start();
-  return { lfo, lfoG };
-}
-
-/** Enregistre nodes pour cleanup */
-function reg(...nodes) { nodes.forEach(n => activeNodes.push(n)); }
-
-/** Scheduler récursif sécurisé */
-function schedule(soundName, fn, minMs, maxMs) {
-  if (currentSound !== soundName) return;
-  const id = setTimeout(() => {
-    if (currentSound !== soundName) return;
-    fn();
-    schedule(soundName, fn, minMs, maxMs);
-  }, minMs + Math.random() * (maxMs - minMs));
-  activeTimers.push(id);
-}
-
-/** Sine one-shot avec envelope */
-function ping(freq, durSec, gainDb = -20, destNode = AC.master) {
-  const osc = AC.ctx.createOscillator();
-  const env = AC.ctx.createGain();
-  const vol = makeGain(0);
-  osc.type            = 'sine';
-  osc.frequency.value = freq;
-  osc.connect(env); env.connect(vol); vol.connect(destNode);
-  vol.gain.value = dbToGain(gainDb);
-  env.gain.setValueAtTime(1, AC.t);
-  env.gain.exponentialRampToValueAtTime(0.0001, AC.t + durSec);
-  osc.start(); osc.stop(AC.t + durSec + 0.05);
-}
-
-function dbToGain(db) { return Math.pow(10, db / 20); }
-
-// ── Stop propre ───────────────────────────────────────────────────────
-function stopAllSounds() {
-  activeTimers.forEach(id => clearTimeout(id));
-  activeTimers = [];
-
-  // Fade out master en 300ms
-  if (AC.master) {
-    const vol = AC.master.gain.value;
-    AC.master.gain.cancelScheduledValues(AC.t);
-    AC.master.gain.setValueAtTime(vol, AC.t);
-    AC.master.gain.linearRampToValueAtTime(0, AC.t + 0.3);
-  }
-
-  setTimeout(() => {
-    activeNodes.forEach(n => {
-      try { n.lfo ? (n.lfo.stop(), n.lfoG.disconnect()) : (n.stop?.(), n.disconnect?.()); }
-      catch(e){}
-    });
-    activeNodes = [];
-    if (AC.master) AC.master.gain.value = getVol();
-  }, 320);
-}
-
-// =====================================================================
-// AMBIANCES
-// =====================================================================
-
-// ── 🌧 PLUIE ──────────────────────────────────────────────────────────
-function soundRain() {
-  // Fond continu : bruit rose filtré passe-bas + passe-haut → texture pluie
-  const noise = makeNoise('pink', 20);
-  const hipass = makeFilter('highpass', 500, 0.5);
-  const lopass = makeFilter('lowpass', 4000, 0.8);
-  const g = makeGain(0.55);
-  noise.connect(hipass); hipass.connect(lopass); lopass.connect(g); g.connect(AC.master);
-  noise.start();
-  reg(noise, hipass, lopass, g);
-
-  // Bruissement de fond (bruit brun grave = impact des gouttes au sol)
-  const base = makeNoise('brown', 15);
-  const baseF = makeFilter('lowpass', 300, 0.5);
-  const baseG = makeGain(0.18);
-  base.connect(baseF); baseF.connect(baseG); baseG.connect(AC.master);
-  base.start();
-  reg(base, baseF, baseG);
-
-  // Gouttes individuelles (impulsions aléatoires)
-  function drop() {
-    const count = 2 + Math.floor(Math.random() * 3);
-    for (let i = 0; i < count; i++) {
-      setTimeout(() => {
-        if (currentSound !== 'rain') return;
-        const dn = makeNoise('white', 0.08);
-        const df = makeFilter('bandpass', 3000 + Math.random() * 5000, 4 + Math.random() * 4);
-        const de = makeGain(0);
-        dn.connect(df); df.connect(de); de.connect(AC.master);
-        de.gain.setValueAtTime(0.08 + Math.random() * 0.1, AC.t);
-        de.gain.exponentialRampToValueAtTime(0.0001, AC.t + 0.06 + Math.random() * 0.06);
-        dn.start(); dn.stop(AC.t + 0.15);
-        reg(dn, df, de);
-      }, i * (20 + Math.random() * 60));
-    }
-  }
-  // 3 flux parallèles de gouttes
-  schedule('rain', drop, 50, 250);
-  activeTimers.push(setTimeout(() => schedule('rain', drop, 60, 280), 90));
-  activeTimers.push(setTimeout(() => schedule('rain', drop, 40, 200), 170));
-}
-
-// ── ⛈ ORAGE ───────────────────────────────────────────────────────────
-function soundThunderstorm() {
-  soundRain();
-  currentSound = 'thunderstorm';
-
-  // Vent rafale — bruit brun avec LFO lent sur le gain
-  const wind = makeNoise('brown', 20);
-  const windF = makeFilter('lowpass', 350, 0.4);
-  const windG = makeGain(0.25);
-  wind.connect(windF); windF.connect(windG); windG.connect(AC.master);
-  wind.start();
-  const lfoW = makeLFO(0.07, 0.15, windG.gain);
-  reg(wind, windF, windG, lfoW);
-
-  // Tonnerres
-  function thunder() {
-    // Grondement grave
-    const tn = makeNoise('brown', 5);
-    const tf  = makeFilter('lowpass', 100, 0.5);
-    const tg  = makeGain(0);
-    tn.connect(tf); tf.connect(tg); tg.connect(AC.master);
-    const dur = 1.5 + Math.random() * 3;
-    tg.gain.setValueAtTime(0, AC.t);
-    tg.gain.linearRampToValueAtTime(0.7 + Math.random() * 0.3, AC.t + 0.04);
-    tg.gain.exponentialRampToValueAtTime(0.0001, AC.t + dur);
-    tn.start(); tn.stop(AC.t + dur + 0.1);
-    reg(tn, tf, tg);
-
-    // Clic initial (éclair)
-    const cn = makeNoise('white', 0.02);
-    const cf = makeFilter('highpass', 200, 1);
-    const cg = makeGain(0.5 + Math.random() * 0.5);
-    cn.connect(cf); cf.connect(cg); cg.connect(AC.master);
-    cn.start(); cn.stop(AC.t + 0.03);
-    reg(cn, cf, cg);
-  }
-  schedule('thunderstorm', thunder, 7000, 22000);
-}
-
-// ── 🌲 FORÊT ──────────────────────────────────────────────────────────
-function soundForest() {
-  // Vent léger dans les feuilles (bruit rose, filtre passe-bas, LFO lent)
-  const wind = makeNoise('pink', 20);
-  const windF = makeFilter('lowpass', 900, 0.6);
-  const windG = makeGain(0.2);
-  wind.connect(windF); windF.connect(windG); windG.connect(AC.master);
-  wind.start();
-  const lfoW = makeLFO(0.12, 0.08, windG.gain);
-  reg(wind, windF, windG, lfoW);
-
-  // Bruissements de feuilles (bruit blanc high-pass pulsé)
-  const leaves = makeNoise('white', 15);
-  const leafF  = makeFilter('bandpass', 6000, 1.5);
-  const leafG  = makeGain(0.07);
-  leaves.connect(leafF); leafF.connect(leafG); leafG.connect(AC.master);
-  leaves.start();
-  const lfoL = makeLFO(0.3, 0.05, leafG.gain);
-  reg(leaves, leafF, leafG, lfoL);
-
-  // Oiseaux (motifs FM)
-  const SPECIES = [
-    // [freq1, freq2, ...], intervalle_note_ms, volume_db
-    { notes:[3200,3800,3200],       gap:80,  vol:-10 },   // mésange
-    { notes:[1800,2400,1800,2400],  gap:110, vol:-12 },   // pinson
-    { notes:[4200,3600,4800],       gap:70,  vol:-13 },   // sittelle
-    { notes:[1400,2000,2600,2000],  gap:120, vol:-11 },   // rouge-gorge
-    { notes:[2800,3200,2800,3600,2800], gap:90, vol:-14 },// fauvette
-  ];
-
-  function bird() {
-    const sp  = SPECIES[Math.floor(Math.random() * SPECIES.length)];
-    const osc = AC.ctx.createOscillator();
-    const env = AC.ctx.createGain();
-    const vol = makeGain(dbToGain(sp.vol + (Math.random() * 6 - 3)));
-    osc.type = 'sine';
-    osc.connect(env); env.connect(vol); vol.connect(AC.master);
-    env.gain.value = 0;
-    osc.start();
-
-    sp.notes.forEach((freq, i) => {
-      const t0 = AC.t + i * (sp.gap / 1000);
-      const t1 = t0 + sp.gap / 1000 * 0.85;
-      osc.frequency.setValueAtTime(freq, t0);
-      env.gain.setValueAtTime(0, t0);
-      env.gain.linearRampToValueAtTime(1, t0 + 0.012);
-      env.gain.setValueAtTime(1, t1 - 0.02);
-      env.gain.linearRampToValueAtTime(0, t1);
-    });
-    const totalDur = sp.notes.length * sp.gap / 1000 + 0.1;
-    osc.stop(AC.t + totalDur);
-    reg(osc, env, vol);
-  }
-
-  // 2-3 oiseaux décalés
-  schedule('forest', bird, 1200, 5500);
-  activeTimers.push(setTimeout(() => schedule('forest', bird, 1800, 7000), 2000));
-  activeTimers.push(setTimeout(() => schedule('forest', bird, 2500, 9000), 4500));
-}
-
-// ── 🔥 FEU DE BOIS ────────────────────────────────────────────────────
-function soundFire() {
-  // Crépitement de base : bruit brun grave
-  const base = makeNoise('brown', 20);
-  const baseF = makeFilter('lowpass', 600, 0.5);
-  const baseG = makeGain(0.35);
-  base.connect(baseF); baseF.connect(baseG); baseG.connect(AC.master);
-  base.start();
-  reg(base, baseF, baseG);
-
-  // Flammes : bruit rose moyen avec LFO sur fréquence de coupure
-  const flame = makeNoise('pink', 15);
-  const flamF = makeFilter('bandpass', 400, 0.8);
-  const flamG = makeGain(0.22);
-  flame.connect(flamF); flamF.connect(flamG); flamG.connect(AC.master);
-  flame.start();
-  const lfoFl = makeLFO(0.9, 150, flamF.frequency);
-  const lfoFg = makeLFO(0.5, 0.1, flamG.gain);
-  reg(flame, flamF, flamG, lfoFl, lfoFg);
-
-  // Pétillements haute fréquence
-  const sizzle = makeNoise('white', 10);
-  const sizzF  = makeFilter('highpass', 5000, 1.2);
-  const sizzG  = makeGain(0.04);
-  sizzle.connect(sizzF); sizzF.connect(sizzG); sizzG.connect(AC.master);
-  sizzle.start();
-  const lfoSz = makeLFO(1.8, 0.025, sizzG.gain);
-  reg(sizzle, sizzF, sizzG, lfoSz);
-
-  // Craquements de branches (impulsions)
-  function crackle() {
-    const layers = 1 + Math.floor(Math.random() * 3);
-    for (let i = 0; i < layers; i++) {
-      setTimeout(() => {
-        if (currentSound !== 'fire') return;
-        const cn = makeNoise('white', 0.05);
-        const cf = makeFilter('bandpass', 1500 + Math.random() * 4000, 3 + Math.random() * 5);
-        const cg = makeGain(0);
-        cn.connect(cf); cf.connect(cg); cg.connect(AC.master);
-        const amp = 0.12 + Math.random() * 0.18;
-        cg.gain.setValueAtTime(amp, AC.t);
-        cg.gain.exponentialRampToValueAtTime(0.0001, AC.t + 0.025 + Math.random() * 0.055);
-        cn.start(); cn.stop(AC.t + 0.1);
-        reg(cn, cf, cg);
-      }, i * (15 + Math.random() * 40));
-    }
-  }
-  schedule('fire', crackle, 80, 700);
-  activeTimers.push(setTimeout(() => schedule('fire', crackle, 100, 900), 200));
-  activeTimers.push(setTimeout(() => schedule('fire', crackle, 150, 600), 450));
-}
-
-// ── ☕ CAFÉ ────────────────────────────────────────────────────────────
-function soundCafe() {
-  // Murmure ambiant (foule basse) — bruit brun passe-bande
-  const crowd = makeNoise('brown', 20);
-  const crF1  = makeFilter('highpass', 200, 0.4);
-  const crF2  = makeFilter('lowpass', 900, 0.6);
-  const crG   = makeGain(0.32);
-  crowd.connect(crF1); crF1.connect(crF2); crF2.connect(crG); crG.connect(AC.master);
-  crowd.start();
-  const lfoC = makeLFO(0.08, 0.06, crG.gain);
-  reg(crowd, crF1, crF2, crG, lfoC);
-
-  // Léger sifflement machine à café
-  const steam = makeNoise('white', 10);
-  const stF   = makeFilter('bandpass', 3000, 4);
-  const stG   = makeGain(0.03);
-  steam.connect(stF); stF.connect(stG); stG.connect(AC.master);
-  steam.start();
-  reg(steam, stF, stG);
-
-  // Tintements (tasses / cuillères / monnaie)
-  const CLINKS = [
-    { freqs:[1200, 1800], vol: -20 },   // petite cuillère
-    { freqs:[900],        vol: -18 },   // fond de tasse
-    { freqs:[2400, 3600], vol: -24 },   // cliquetis cuillère
-    { freqs:[600, 1200],  vol: -16 },   // tasse sur soucoupe
-  ];
-  function clink() {
-    const c = CLINKS[Math.floor(Math.random() * CLINKS.length)];
-    c.freqs.forEach((freq, i) => {
-      setTimeout(() => {
-        if (currentSound !== 'cafe') return;
-        const osc = AC.ctx.createOscillator();
-        const env = AC.ctx.createGain();
-        const vol = makeGain(dbToGain(c.vol + Math.random() * 4 - 2));
-        osc.type = i % 2 === 0 ? 'sine' : 'triangle';
-        osc.frequency.value = freq;
-        osc.connect(env); env.connect(vol); vol.connect(AC.master);
-        const dur = 0.3 + Math.random() * 0.5;
-        env.gain.setValueAtTime(1, AC.t);
-        env.gain.exponentialRampToValueAtTime(0.0001, AC.t + dur);
-        osc.start(); osc.stop(AC.t + dur + 0.05);
-        reg(osc, env, vol);
-      }, i * (60 + Math.random() * 50));
-    });
-  }
-  schedule('cafe', clink, 1500, 9000);
-  activeTimers.push(setTimeout(() => schedule('cafe', clink, 2000, 12000), 5000));
-}
-
-// ── 🌊 VAGUES ─────────────────────────────────────────────────────────
-function soundWaves() {
-  // Vague principale — bruit rose avec LFO lent sur filtre (le "wash")
-  const ocean = makeNoise('pink', 25);
-  const ocF   = makeFilter('lowpass', 1200, 0.7);
-  const ocG   = makeGain(0.45);
-  ocean.connect(ocF); ocF.connect(ocG); ocG.connect(AC.master);
-  ocean.start();
-  // LFO sur fréquence de coupure → effet de vague qui monte/descend
-  const lfoOc = makeLFO(0.10, 600, ocF.frequency);
-  // LFO sur gain → respiration du volume
-  const lfoVo = makeLFO(0.10, 0.15, ocG.gain);
-  reg(ocean, ocF, ocG, lfoOc, lfoVo);
-
-  // Déferlement grave (impact)
-  const surf = makeNoise('brown', 20);
-  const sfF  = makeFilter('lowpass', 180, 0.4);
-  const sfG  = makeGain(0.25);
-  surf.connect(sfF); sfF.connect(sfG); sfG.connect(AC.master);
-  surf.start();
-  const lfoSu = makeLFO(0.10, 0.12, sfG.gain);
-  reg(surf, sfF, sfG, lfoSu);
-
-  // Éclaboussures (fréquences hautes)
-  const spray = makeNoise('white', 15);
-  const spF   = makeFilter('highpass', 5000, 1);
-  const spG   = makeGain(0.06);
-  spray.connect(spF); spF.connect(spG); spG.connect(AC.master);
-  spray.start();
-  const lfoSp = makeLFO(0.10, 0.04, spG.gain);
-  reg(spray, spF, spG, lfoSp);
-}
-
-// ── 🪐 ESPACE ─────────────────────────────────────────────────────────
-function soundSpace() {
-  // Drones harmoniques graves (sinusoïdes légèrement désaccordées)
-  const DRONES = [
-    { freq:55,    type:'sine',     vol:-16 },
-    { freq:82.5,  type:'sine',     vol:-19 },
-    { freq:110,   type:'triangle', vol:-22 },
-    { freq:165,   type:'sine',     vol:-24 },
-    { freq:220,   type:'sine',     vol:-26 },
-  ];
-  DRONES.forEach(({ freq, type, vol }, i) => {
-    const osc = AC.ctx.createOscillator();
-    const env = AC.ctx.createGain();
-    osc.type = type;
-    // Légère dérive de pitch → vivant
-    osc.frequency.value = freq + (Math.random() * 0.4 - 0.2);
-    osc.connect(env); env.connect(AC.master);
-    env.gain.value = 0;
-    osc.start();
-    // Fade in progressif décalé
-    env.gain.setValueAtTime(0, AC.t + i * 0.5);
-    env.gain.linearRampToValueAtTime(dbToGain(vol), AC.t + i * 0.5 + 3);
-    // LFO très lent (tremolo cosmique)
-    const lfo = makeLFO(0.015 + i * 0.008, dbToGain(vol) * 0.3, env.gain);
-    reg(osc, env, lfo);
-  });
-
-  // Nappes spatiales (bruit rose très filtré)
-  const pad = makeNoise('pink', 20);
-  const padF = makeFilter('bandpass', 300, 0.2);
-  const padG = makeGain(0.08);
-  pad.connect(padF); padF.connect(padG); padG.connect(AC.master);
-  pad.start();
-  const lfoP = makeLFO(0.025, 0.04, padG.gain);
-  reg(pad, padF, padG, lfoP);
-
-  // Pings cosmiques (sons métalliques espacés)
-  function cosmicPing() {
-    const freq = 300 + Math.random() * 1200;
-    // Double oscillateur légèrement désaccordé → battemement
-    [freq, freq * 1.003].forEach(f => {
-      const osc = AC.ctx.createOscillator();
-      const env = AC.ctx.createGain();
-      const vol = makeGain(dbToGain(-22 + Math.random() * 6));
-      osc.type = 'sine';
-      osc.frequency.value = f;
-      osc.connect(env); env.connect(vol); vol.connect(AC.master);
-      const dur = 3 + Math.random() * 5;
-      env.gain.setValueAtTime(1, AC.t);
-      env.gain.exponentialRampToValueAtTime(0.0001, AC.t + dur);
-      osc.start(); osc.stop(AC.t + dur + 0.1);
-      reg(osc, env, vol);
-    });
-  }
-  schedule('space', cosmicPing, 6000, 28000);
-}
-
-// =====================================================================
-// CATALOGUE FREESOUND — sons réels (online)
-// Source : Freesound.org (CC0 Public Domain)
-// =====================================================================
-const SOUND_CATALOG = {
-  rain:          { urls: ['https://cdn.freesound.org/previews/346/346641-hq.mp3', 'https://cdn.freesound.org/previews/531/531375-hq.mp3'] },
-  thunderstorm:  { urls: ['https://cdn.freesound.org/previews/72/72800-hq.mp3',  'https://cdn.freesound.org/previews/398/398714-hq.mp3'] },
-  forest:        { urls: ['https://cdn.freesound.org/previews/416/416529-hq.mp3','https://cdn.freesound.org/previews/462/462362-hq.mp3'] },
-  fire:          { urls: ['https://cdn.freesound.org/previews/270/270523-hq.mp3','https://cdn.freesound.org/previews/189/189485-hq.mp3'] },
-  cafe:          { urls: ['https://cdn.freesound.org/previews/170/170970-hq.mp3','https://cdn.freesound.org/previews/174/174267-hq.mp3'] },
-  waves:         { urls: ['https://cdn.freesound.org/previews/399/399934-hq.mp3','https://cdn.freesound.org/previews/380/380392-hq.mp3'] },
-  space:         { urls: ['https://cdn.freesound.org/previews/270/270402-hq.mp3','https://cdn.freesound.org/previews/493/493159-hq.mp3'] },
-};
-
-// =====================================================================
-// DISPATCHER HYBRIDE — Tone.js (online/local) / Web Audio (offline)
-// =====================================================================
-
-// ── Connectivité — navigator.onLine suffit (pas de probe fetch) ───────
-// La probe fetch vers gstatic était instable selon le réseau/SW.
-// Tone.js gère lui-même l'erreur si le CDN est inaccessible → fallback offline.
-function checkOnline() {
-  return navigator.onLine;
-}
-
-// ── Chargement dynamique de Tone.js (si absent du cache SW) ──────────
-let _toneLoading = null;
-function ensureTone() {
-  if (window.Tone) return Promise.resolve(true);
-  if (_toneLoading)  return _toneLoading;
-  _toneLoading = new Promise(resolve => {
-    const s = document.createElement('script');
-    s.src = 'https://cdn.jsdelivr.net/npm/tone@14.8.49/build/Tone.js';
-    s.onload  = () => { _toneLoading = null; resolve(true); };
-    s.onerror = () => { _toneLoading = null; resolve(false); };
-    document.head.appendChild(s);
-  });
-  return _toneLoading;
-}
-
-/** Badge moteur audio dans le titre */
-function showEngineTag(mode) {
-  let tag = document.getElementById('soundEngineTag');
-  if (!tag) {
-    tag = document.createElement('span');
-    tag.id = 'soundEngineTag';
-    tag.style.cssText = 'font-size:.62rem;padding:2px 7px;border-radius:20px;font-weight:600;letter-spacing:.4px;margin-left:8px;vertical-align:middle;transition:all .3s';
-    const title = document.querySelector('.sound-title');
-    if (title) title.appendChild(tag);
-  }
-  const styles = {
-    online:  { text: 'ONLINE',  bg: 'rgba(105,240,174,.18)', color: 'var(--low)' },
-    offline: { text: 'OFFLINE', bg: 'rgba(255,214,10,.18)',  color: '#e6c000' },
-    local:   { text: 'LOCAL',   bg: 'rgba(139,92,246,.18)',  color: '#a78bfa' },
-  };
-  const s = styles[mode] || styles.offline;
-  tag.textContent = s.text;
-  tag.style.background = s.bg;
-  tag.style.color = s.color;
-}
-
-/** Stop propre — Tone.js + Web Audio synthesis */
-function stopAllSounds() {
-  // Stop Tone.js player
-  if (activeTonePlayer) {
-    try {
-      activeTonePlayer.stop();
-      // Dispose après un court délai pour laisser le fade se terminer
-      const p = activeTonePlayer;
-      setTimeout(() => { try { p.dispose(); } catch(e){} }, 400);
-    } catch(e) {}
-    activeTonePlayer = null;
-  }
-
-  // Stop Web Audio synthesis nodes
-  activeTimers.forEach(id => clearTimeout(id));
-  activeTimers = [];
-  if (AC.master) {
-    const vol = AC.master.gain.value;
-    AC.master.gain.cancelScheduledValues(AC.t);
-    AC.master.gain.setValueAtTime(vol, AC.t);
-    AC.master.gain.linearRampToValueAtTime(0, AC.t + 0.3);
-  }
-  setTimeout(() => {
-    activeNodes.forEach(n => {
-      try { n.lfo ? (n.lfo.stop(), n.lfoG.disconnect()) : (n.stop?.(), n.disconnect?.()); }
-      catch(e){}
-    });
-    activeNodes = [];
-    if (AC.master) AC.master.gain.value = getVol();
-  }, 320);
-  currentSound = 'none';
-}
-
-/** Lecture online via Tone.js — API correcte (load → start) */
-async function playSoundOnline(type) {
-  const catalog = SOUND_CATALOG[type];
-  if (!catalog || !window.Tone) return playSoundOffline(type);
-
-  try {
-    await Tone.start(); // débloquer AudioContext (requis après geste utilisateur)
-
-    const vol = Math.max(0.001, getVol()); // évite gainToDb(0) = -Infinity
-
-    // Essaie les URLs dans l'ordre, bascule offline si toutes échouent
-    const tryLoad = async (idx) => {
-      if (idx >= catalog.urls.length) {
-        showToast('<i class="ph ph-wifi-slash"></i> CDN indisponible, bascule synthèse');
-        showEngineTag('offline');
-        playSoundOffline(type);
-        return;
-      }
-      const player = new Tone.Player().toDestination();
-      player.loop    = true;
-      player.fadeIn  = 0.7;
-      player.volume.value = Tone.gainToDb(vol);
-      try {
-        await player.load(catalog.urls[idx]);
-        if (currentSound !== type) { player.dispose(); return; } // annulé entre-temps
-        player.start();
-        activeTonePlayer = player;
-        showEngineTag('online');
-      } catch(e) {
-        player.dispose();
-        await tryLoad(idx + 1); // URL suivante
-      }
+    const styles = {
+      file:  { text: 'RÉEL',     bg: 'rgba(105,240,174,.18)', color: 'var(--low)' },
+      synth: { text: 'SYNTHÈSE', bg: 'rgba(255,214,10,.18)',  color: '#e6c000' },
+      local: { text: 'LOCAL',    bg: 'rgba(139,92,246,.18)',  color: '#a78bfa' },
     };
-
-    await tryLoad(0);
-
-  } catch(e) {
-    console.warn('[Tone] playSoundOnline:', e);
-    playSoundOffline(type);
-  }
-}
-
-/** Lecture d'un fichier audio local via Tone.js */
-async function playSoundLocal(objectUrl) {
-  if (!objectUrl || !window.Tone) {
-    showToast('<i class="ph ph-warning"></i> Tone.js non disponible'); return;
-  }
-  try {
-    await Tone.start();
-    const vol = Math.max(0.001, getVol());
-    const player = new Tone.Player().toDestination();
-    player.loop   = true;
-    player.fadeIn = 0.7;
-    player.volume.value = Tone.gainToDb(vol);
-    await player.load(objectUrl);
-    if (currentSound !== 'local') { player.dispose(); return; }
-    player.start();
-    activeTonePlayer = player;
-    showEngineTag('local');
-  } catch(e) {
-    console.warn('[Tone] playSoundLocal:', e);
-    showToast('<i class="ph ph-warning-circle"></i> Format audio non supporté');
-    showEngineTag('offline');
-  }
-}
-
-/** Lecture offline via Web Audio synthesis */
-function playSoundOffline(type) {
-  AC.init(); AC.resume();
-  AC.master.gain.value = getVol();
-  if      (type === 'rain')         soundRain();
-  else if (type === 'thunderstorm') soundThunderstorm();
-  else if (type === 'forest')       soundForest();
-  else if (type === 'fire')         soundFire();
-  else if (type === 'cafe')         soundCafe();
-  else if (type === 'waves')        soundWaves();
-  else if (type === 'space')        soundSpace();
-  showEngineTag('offline');
-}
-
-/** Point d'entrée unique */
-async function playSound(type) {
-  stopAllSounds();
-  if (type === 'none') { document.getElementById('soundEngineTag')?.remove(); return; }
-
-  await new Promise(r => setTimeout(r, 370)); // attendre fadeout
-  currentSound = type;
-
-  if (type === 'local') {
-    if (localFileUrl) playSoundLocal(localFileUrl);
-    else showToast('<i class="ph ph-folder-open"></i> Aucun fichier local sélectionné');
-    return;
-  }
-
-  if (checkOnline()) {
-    const toneOk = await ensureTone();
-    if (toneOk) { playSoundOnline(type); return; }
-  }
-  playSoundOffline(type);
-}
-
-// ── Volume en temps réel (Tone.js + Web Audio synthesis) ─────────────
-document.getElementById('volumeSlider').addEventListener('input', () => {
-  const v = Math.max(0.001, getVol()); // gainToDb(0) = -Infinity → crash
-  if (activeTonePlayer) {
-    try { activeTonePlayer.volume.value = Tone.gainToDb(v); } catch(e) {}
-  }
-  if (AC.master) { AC.master.gain.value = v; }
+    const s = styles[mode] || styles.synth;
+    tag.textContent = s.text;
+    tag.style.background = s.bg;
+    tag.style.color = s.color;
+  },
 });
+
+// ── Volume des ambiances ──────────────────────────────────────────────
+document.getElementById('volumeSlider').addEventListener('input', e => SoundBank.setAmbientVolume(e.target.value));
 document.getElementById('volumeSlider').addEventListener('change', e => { settings.sound.ambientVolume = Number(e.target.value); saveSettings(); });
 
-// ── Boutons son ───────────────────────────────────────────────────────
+// ── Boutons d'ambiance ────────────────────────────────────────────────
+// Les ambiances viennent du catalogue de la banque de sons
+document.getElementById('localSoundBtn').insertAdjacentHTML('beforebegin', SoundBank.ambiences.map(a =>
+  `<button class="sound-btn" data-sound="${a.key}"><span class="sound-icon"><i class="ph ph-${a.icon}"></i></span>${a.label}</button>`).join(''));
+function setActiveSoundBtn(btn) {
+  document.querySelectorAll('.sound-btn').forEach(b => b.classList.toggle('active', b === btn));
+}
 document.querySelectorAll('.sound-btn').forEach(btn => {
   btn.addEventListener('click', () => {
-    if (btn.dataset.sound === 'local') {
-      // Si un fichier est déjà chargé → jouer directement, sinon ouvrir le picker
-      if (localFileUrl) {
-        document.querySelectorAll('.sound-btn').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        playSound('local');
-      } else {
-        document.getElementById('localAudioInput').click();
-      }
+    if (btn.dataset.sound === 'local' && !SoundBank.localFileName) {
+      document.getElementById('localAudioInput').click(); // pas encore de fichier → sélecteur
       return;
     }
-    document.querySelectorAll('.sound-btn').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    playSound(btn.dataset.sound);
+    setActiveSoundBtn(btn);
+    SoundBank.playAmbient(btn.dataset.sound);
   });
 });
 
 // ── Fichier audio local ───────────────────────────────────────────────
-document.getElementById('localAudioInput').addEventListener('change', e => {
+document.getElementById('localAudioInput').addEventListener('change', async e => {
   const file = e.target.files[0];
+  e.target.value = ''; // pour pouvoir re-sélectionner le même fichier
   if (!file) return;
-
-  // Libérer l'ancien ObjectURL si besoin
-  if (localFileUrl) { URL.revokeObjectURL(localFileUrl); localFileUrl = null; }
-
-  localFileUrl  = URL.createObjectURL(file);
-  localFileName = file.name.replace(/\.[^.]+$/, '').slice(0, 14) || 'Fichier local';
-
-  // Mettre à jour le label du bouton
-  document.getElementById('localSoundLabel').textContent = localFileName;
-
-  // Activer le bouton et lancer la lecture
-  document.querySelectorAll('.sound-btn').forEach(b => b.classList.remove('active'));
-  document.getElementById('localSoundBtn').classList.add('active');
-  playSound('local');
-
-  showToast(`<i class="ph ph-folder-open"></i> ${localFileName} chargé`);
-  e.target.value = ''; // reset input pour pouvoir re-sélectionner le même fichier
-});
-
-// ── Reconnexion automatique (offline → online) ────────────────────────
-window.addEventListener('online', async () => {
-  if (!currentSound || currentSound === 'none' || currentSound === 'local') return;
-  const toneOk = await ensureTone();
-  if (!toneOk) return;
-  showToast('<i class="ph ph-wifi-high"></i> Connexion rétablie — qualité améliorée');
-  const type = currentSound;
-  activeTimers.forEach(id => clearTimeout(id)); activeTimers = [];
-  if (AC.master) AC.master.gain.linearRampToValueAtTime(0, AC.t + 0.4);
-  setTimeout(() => {
-    activeNodes.forEach(n => { try { n.lfo ? n.lfo.stop() : n.stop?.(); } catch(e){} });
-    activeNodes = [];
-    playSoundOnline(type);
-  }, 420);
-});
-
-// ── Déconnexion (online → offline) ───────────────────────────────────
-window.addEventListener('offline', () => {
-  if (!currentSound || currentSound === 'none' || currentSound === 'local') return;
-  showToast('<i class="ph ph-wifi-slash"></i> Hors ligne — bascule synthèse locale');
-  if (activeTonePlayer) {
-    try { activeTonePlayer.stop(); const p = activeTonePlayer; setTimeout(() => { try { p.dispose(); } catch(e){} }, 400); } catch(e) {}
-    activeTonePlayer = null;
+  try {
+    const name = await SoundBank.loadLocalFile(file);
+    document.getElementById('localSoundLabel').textContent = name;
+    setActiveSoundBtn(document.getElementById('localSoundBtn'));
+    SoundBank.playAmbient('local');
+    showToast(`<i class="ph ph-folder-open"></i> ${escHtml(name)} chargé`);
+  } catch (err) {
+    console.warn('[Sons] fichier local:', err);
+    showToast('<i class="ph ph-warning-circle"></i> Format audio non supporté');
   }
-  const type = currentSound;
-  setTimeout(() => { currentSound = type; playSoundOffline(type); }, 450);
 });
 
 
@@ -2676,26 +1967,11 @@ document.getElementById('gcalDisconnectBtn').addEventListener('click', gcalDisco
 // =====================================================================
 // ANNONCES VOCALES (idée reprise de Chronorganizer)
 // =====================================================================
-function speak(text) {
-  if (!settings.voiceEnabled || !settings.sound.enabled || !text || !('speechSynthesis' in window)) return;
-  try {
-    speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = 'fr-FR';
-    u.volume = Math.max(0, Math.min(1, (settings.sound.voiceVolume ?? 100) / 100));
-    const fr = speechSynthesis.getVoices().find(v => v.lang?.startsWith('fr'));
-    if (fr) u.voice = fr;
-    speechSynthesis.speak(u);
-  } catch (e) {}
-}
 document.getElementById('voiceEnabledInput').addEventListener('change', e => { settings.voiceEnabled = e.target.checked; saveSettings(); });
 document.getElementById('voiceTextFocusInput').addEventListener('change', e => { settings.voiceTextFocus = e.target.value.trim() || DEFAULT_SETTINGS.voiceTextFocus; saveSettings(); });
 document.getElementById('voiceTextBreakInput').addEventListener('change', e => { settings.voiceTextBreak = e.target.value.trim() || DEFAULT_SETTINGS.voiceTextBreak; saveSettings(); });
 document.getElementById('voiceTestBtn').addEventListener('click', () => {
-  const was = [settings.voiceEnabled, settings.sound.enabled];
-  settings.voiceEnabled = true; settings.sound.enabled = true;
-  speak(settings.voiceTextFocus);
-  [settings.voiceEnabled, settings.sound.enabled] = was;
+  SoundBank.speak(settings.voiceTextFocus, { force: true });
 });
 
 // =====================================================================
@@ -2874,85 +2150,13 @@ function inlineEdit(el, value, onDone) {
 }
 
 // =====================================================================
-// SONS — alarme de fin de session, son de tâche cochée, volume des annonces.
-// Tout est synthétisé (Web Audio) : fonctionne hors ligne et dans l'APK.
+// RÉGLAGES DES SONS — catalogue et lecture dans sounds.js (SoundBank)
 // =====================================================================
-const ALARM_SOUNDS = {
-  bell:    'Cloche',
-  chime:   'Carillon',
-  digital: 'Bips',
-  gong:    'Gong',
-  soft:    'Douce',
-  birds:   'Oiseaux',
-  none:    'Aucun son'
-};
-let sfxCtx = null;
-function sfxContext() {
-  try {
-    if (!sfxCtx) sfxCtx = new (window.AudioContext || window.webkitAudioContext)();
-    if (sfxCtx.state === 'suspended') sfxCtx.resume();
-  } catch (e) { return null; }
-  return sfxCtx;
-}
-// Une note : oscillateur + enveloppe (attaque, décroissance exponentielle)
-function sfxNote(ctx, out, freq, at, dur, { type = 'sine', gain = 0.3, attack = 0.008, slideTo = null } = {}) {
-  const o = ctx.createOscillator(), g = ctx.createGain();
-  o.type = type;
-  o.frequency.setValueAtTime(freq, at);
-  if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, at + dur * 0.8);
-  g.gain.setValueAtTime(0.0001, at);
-  g.gain.exponentialRampToValueAtTime(gain, at + attack);
-  g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
-  o.connect(g); g.connect(out);
-  o.start(at); o.stop(at + dur + 0.05);
-}
-// Renvoie la durée du son (secondes), pour enchaîner l'annonce vocale après.
-function playAlarm(name = settings.sound.alarm, volume = settings.sound.alarmVolume, { force = false } = {}) {
-  if ((!settings.sound.enabled && !force) || name === 'none') return 0;
-  const ctx = sfxContext(); if (!ctx) return 0;
-  const out = ctx.createGain(); out.gain.value = Math.max(0, Math.min(1, volume / 100)); out.connect(ctx.destination);
-  const t = ctx.currentTime + 0.03;
-  if (name === 'bell') {
-    [0, 1.3].forEach(d => [[1, .32], [2.01, .12], [2.76, .08], [5.4, .04]].forEach(([m, g]) => sfxNote(ctx, out, 880 * m, t + d, 2.2, { gain: g })));
-    return 3.4;
-  }
-  if (name === 'chime') {
-    [0, 1.1].forEach(d => [1046.5, 1318.5, 1568, 2093].forEach((f, i) => sfxNote(ctx, out, f, t + d + i * .16, 1.3, { gain: .22, type: 'triangle' })));
-    return 2.8;
-  }
-  if (name === 'digital') {
-    [0, .7, 1.4].forEach(d => [0, .14, .28].forEach(b => sfxNote(ctx, out, 1250, t + d + b, .1, { type: 'square', gain: .09, attack: .004 })));
-    return 1.9;
-  }
-  if (name === 'gong') {
-    [[1, .4], [1.48, .18], [2.12, .12], [2.93, .06]].forEach(([m, g]) => sfxNote(ctx, out, 98 * m, t, 4.5, { gain: g, attack: .02 }));
-    return 4;
-  }
-  if (name === 'soft') {
-    [[523.25, 0], [659.25, .45], [783.99, .9]].forEach(([f, d]) => sfxNote(ctx, out, f, t + d, 1.8, { gain: .2, attack: .25 }));
-    return 2.8;
-  }
-  if (name === 'birds') {
-    [0, .22, .5, 1.2, 1.38, 1.7].forEach((d, i) => sfxNote(ctx, out, 2400 + (i % 3) * 350, t + d, .16, { gain: .12, slideTo: 3600 + (i % 2) * 500, attack: .01 }));
-    return 2.1;
-  }
-  return 0;
-}
-// Petits sons d'interface (tâche cochée, sous-tâche cochée)
-function playUiSound(kind) {
-  if (!settings.sound.enabled || !settings.sound.taskComplete) return;
-  const ctx = sfxContext(); if (!ctx) return;
-  const out = ctx.createGain(); out.gain.value = Math.max(0.05, settings.sound.alarmVolume / 100) * .8; out.connect(ctx.destination);
-  const t = ctx.currentTime + 0.01;
-  if (kind === 'complete') { sfxNote(ctx, out, 660, t, .16, { gain: .25, slideTo: 990 }); sfxNote(ctx, out, 1320, t + .1, .3, { gain: .14 }); }
-  else sfxNote(ctx, out, 1500, t, .08, { gain: .12, type: 'triangle' });
-}
-
 function renderSoundSettings() {
   const s = settings.sound;
   document.getElementById('soundEnabledInput').checked = !!s.enabled;
   const sel = document.getElementById('alarmSoundInput');
-  if (!sel.options.length) sel.innerHTML = Object.entries(ALARM_SOUNDS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
+  if (!sel.options.length) sel.innerHTML = SoundBank.alarms.map(a => `<option value="${a.key}">${a.label}</option>`).join('');
   sel.value = s.alarm;
   document.getElementById('alarmVolumeInput').value = s.alarmVolume;
   document.getElementById('alarmVolumeVal').textContent = s.alarmVolume + '%';
@@ -2963,11 +2167,11 @@ function renderSoundSettings() {
 }
 function saveSound(patch) { Object.assign(settings.sound, patch); saveSettings(); renderSoundSettings(); }
 document.getElementById('soundEnabledInput').addEventListener('change', e => saveSound({ enabled: e.target.checked }));
-document.getElementById('alarmSoundInput').addEventListener('change', e => { saveSound({ alarm: e.target.value }); playAlarm(e.target.value, settings.sound.alarmVolume, { force: true }); });
+document.getElementById('alarmSoundInput').addEventListener('change', e => { saveSound({ alarm: e.target.value }); SoundBank.playAlarm(e.target.value, settings.sound.alarmVolume, { force: true }); });
 document.getElementById('alarmVolumeInput').addEventListener('input', e => { settings.sound.alarmVolume = Number(e.target.value); document.getElementById('alarmVolumeVal').textContent = e.target.value + '%'; });
-document.getElementById('alarmVolumeInput').addEventListener('change', () => { saveSettings(); playAlarm(settings.sound.alarm, settings.sound.alarmVolume, { force: true }); });
-document.getElementById('alarmTestBtn').addEventListener('click', () => playAlarm(settings.sound.alarm, settings.sound.alarmVolume, { force: true }));
-document.getElementById('taskSoundInput').addEventListener('change', e => { saveSound({ taskComplete: e.target.checked }); playUiSound('complete'); });
+document.getElementById('alarmVolumeInput').addEventListener('change', () => { saveSettings(); SoundBank.playAlarm(settings.sound.alarm, settings.sound.alarmVolume, { force: true }); });
+document.getElementById('alarmTestBtn').addEventListener('click', () => SoundBank.playAlarm(settings.sound.alarm, settings.sound.alarmVolume, { force: true }));
+document.getElementById('taskSoundInput').addEventListener('change', e => { saveSound({ taskComplete: e.target.checked }); SoundBank.playUi('complete'); });
 document.getElementById('voiceVolumeInput').addEventListener('input', e => { settings.sound.voiceVolume = Number(e.target.value); document.getElementById('voiceVolumeVal').textContent = e.target.value + '%'; });
 document.getElementById('voiceVolumeInput').addEventListener('change', () => saveSettings());
 
@@ -3770,6 +2974,7 @@ async function initApp() {
 
   // Volume d'ambiance mémorisé
   document.getElementById('volumeSlider').value = settings.sound.ambientVolume;
+  SoundBank.setAmbientVolume(settings.sound.ambientVolume);
 
   // Sauvegardes automatiques sur l'appareil
   initBackups();

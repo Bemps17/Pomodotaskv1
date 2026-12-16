@@ -14,4 +14,6 @@ const files = readdirSync(root).filter(f =>
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out);
 for (const f of files) cpSync(join(root, f), join(out, f));
-console.log(`www/ : ${files.length} fichiers copiés`);
+// Bibliothèques, polices et icônes locales (scripts/vendor-libs.mjs)
+cpSync(join(root, 'vendor'), join(out, 'vendor'), { recursive: true });
+console.log(`www/ : ${files.length} fichiers + vendor/ copiés`);

@@ -4,20 +4,49 @@
 //          → les fetch qui échouent reçoivent un vrai 503, pas un 200 trompeur
 // =====================================================================
 
-const CACHE_NAME  = 'zenith-3.3.0';  // ← suit la version de l'app (scripts/bump-version.mjs) → force le rechargement à chaque release
+const CACHE_NAME  = 'zenith-3.4.0';  // ← suit la version de l'app (scripts/bump-version.mjs) → force le rechargement à chaque release
 const SOUND_CACHE = 'zenith-sounds-v1';
 
-// Icônes à la racine (FIX 4 — plus de /icons/)
+// App shell + bibliothèques locales (vendor/) : tout est précaché, l'app
+// démarre hors ligne dès la première visite. Plus aucun CDN.
 const PRECACHE_URLS = [
   '/',
   '/index.html',
   '/style.css',
+  '/sounds.js',
   '/app.js',
   '/manifest.json',
   '/icon-96x96.png',
   '/icon-192x192.png',
   '/icon-512x512.png',
   '/favicon.ico',
+  // <vendor> — généré par scripts/vendor-libs.mjs, ne pas modifier à la main
+  '/vendor/anime.min.js',
+  '/vendor/chart.umd.min.js',
+  '/vendor/confetti.browser.js',
+  '/vendor/dayjs-locale-fr.js',
+  '/vendor/dayjs-relativeTime.js',
+  '/vendor/dayjs.min.js',
+  '/vendor/fonts/dm-sans-latin-ext-opsz-normal.woff2',
+  '/vendor/fonts/dm-sans-latin-opsz-normal.woff2',
+  '/vendor/fonts/fonts.css',
+  '/vendor/fonts/syne-latin-400-normal.woff2',
+  '/vendor/fonts/syne-latin-600-normal.woff2',
+  '/vendor/fonts/syne-latin-700-normal.woff2',
+  '/vendor/fonts/syne-latin-800-normal.woff2',
+  '/vendor/fonts/syne-latin-ext-400-normal.woff2',
+  '/vendor/fonts/syne-latin-ext-600-normal.woff2',
+  '/vendor/fonts/syne-latin-ext-700-normal.woff2',
+  '/vendor/fonts/syne-latin-ext-800-normal.woff2',
+  '/vendor/fuse.min.js',
+  '/vendor/idb.umd.js',
+  '/vendor/marked.min.js',
+  '/vendor/phosphor/fill/Phosphor-Fill.woff2',
+  '/vendor/phosphor/fill/style.css',
+  '/vendor/phosphor/regular/Phosphor.woff2',
+  '/vendor/phosphor/regular/style.css',
+  '/vendor/sortable.min.js',
+  // </vendor>
 ];
 
 // ── Installation ──────────────────────────────────────────────────────
@@ -71,13 +100,13 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // Sons streaming → Network First
+  // Enregistrements d'ambiance (banque de sons) → Network First, gardés en cache
   if (url.hostname === 'cdn.freesound.org') {
     event.respondWith(networkFirst(event.request, SOUND_CACHE));
     return;
   }
 
-  // App shell + CDN libs → Cache First
+  // App shell + vendor/ → Cache First
   event.respondWith(cacheFirst(event.request, CACHE_NAME));
 });
 
