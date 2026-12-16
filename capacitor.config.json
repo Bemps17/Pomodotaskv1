@@ -1,0 +1,13 @@
+{
+  "appId": "fr.bemps.zenith",
+  "appName": "Zenith",
+  "webDir": "www",
+  "android": {
+    "allowMixedContent": false
+  },
+  "plugins": {
+    "SocialLogin": {
+      "providers": { "google": true, "facebook": false, "apple": false, "twitter": false }
+    }
+  }
+}

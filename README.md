@@ -14,6 +14,7 @@ Application de productivité offline-first : gestion de tâches, timer Pomodoro,
 - **Ambiance sonore** — 8 sons synthétisés (offline) + qualité HD via Freesound (online)
 - **Cloud Sync** — sauvegarde JSON sur Google Drive (optionnel)
 - **PWA** — installable, 100% offline grâce au Service Worker
+- **App Android** — via Capacitor : agenda du téléphone, partage vers Zenith, raccourcis, import Google Tasks (ce que tu dictes à Gemini). Voir [ANDROID.md](ANDROID.md)
 
 ## 🚀 Déploiement
 

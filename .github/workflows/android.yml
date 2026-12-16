@@ -1,0 +1,85 @@
+name: APK Android
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    # Écriture nécessaire pour attacher l'APK à la release GitHub.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      # Le SDK Android est déjà installé sur ubuntu-latest ; Gradle télécharge la plateforme 37 si besoin.
+      - name: Licences du SDK Android
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      # Clé de signature stable : sans elle, chaque build a une empreinte SHA-1 différente
+      # et la connexion Google refuse l'app. Voir ANDROID.md (secret DEBUG_KEYSTORE_BASE64).
+      - name: Clé de signature debug
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            mkdir -p ~/.android
+            echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > ~/.android/debug.keystore
+            echo "Clé debug fournie par le secret."
+          else
+            echo "::warning::Secret DEBUG_KEYSTORE_BASE64 absent : la connexion Google ne marchera pas avec cet APK."
+          fi
+
+      - run: npm ci
+      - run: npm run android:sync
+
+      - name: Build APK
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Empreinte SHA-1 de la clé
+        run: keytool -list -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1|SHA-1" || true
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: zenith-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+
+      # Le store d'APK (dépôt apk-store, sur Vercel) liste les APK attachés aux releases GitHub.
+      # release.yml crée la release vX.Y.Z quand la version de package.json change sur main ;
+      # on y attache l'APK seulement si ce build correspond au commit de la release.
+      - name: Attacher l'APK à la release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="v$VERSION"
+          # release.yml tourne en parallèle : on attend la release jusqu'à 5 minutes.
+          for i in $(seq 1 30); do
+            gh release view "$TAG" >/dev/null 2>&1 && break
+            sleep 10
+          done
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::warning::Release $TAG introuvable, APK non attaché."; exit 0
+          fi
+          TAG_SHA=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          if [ "$TAG_SHA" != "$GITHUB_SHA" ]; then
+            echo "$TAG pointe sur un autre commit ($TAG_SHA) : version inchangée, rien à attacher."; exit 0
+          fi
+          cp android/app/build/outputs/apk/debug/app-debug.apk "zenith-$VERSION.apk"
+          gh release upload "$TAG" "zenith-$VERSION.apk" --clobber
+          echo "APK attaché à la release $TAG."

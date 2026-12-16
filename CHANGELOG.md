@@ -14,6 +14,18 @@ Le tag `vX.Y.Z` et la release GitHub sont créés automatiquement.
 
 ## [Non publié]
 
+## [3.2.0] - 2026-12-16
+
+### Ajouté
+- **App Android** (Capacitor) : APK construit par GitHub Actions et attaché à chaque release.
+- Agenda du téléphone sur Android : lecture des événements (y compris ceux ajoutés par Gemini) et ajout des tâches datées.
+- **Gemini & Google Tasks** : les tâches dictées à Gemini (rangées dans Google Tasks) sont importées automatiquement dans Zenith.
+- Sur Android : partager un texte vers Zenith, menu « Ajouter à Zenith » sur une sélection, raccourcis de l'icône, liens `zenith://add`.
+- Connexion Google native sur Android pour Drive, Agenda et Tasks.
+
+### Corrigé
+- Sur Android, la barre de navigation du système masquait la barre d'onglets.
+
 ## [3.1.0] - 2026-12-15
 
 ### Ajouté
@@ -46,6 +58,7 @@ Première version publiée de Zenith (reprise de Pomotaskv1, réorganisée en pl
 - Import / export JSON avec validation, sauvegarde et restauration sur Google Drive.
 - PWA installable et utilisable hors ligne (Service Worker).
 
-[Non publié]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.1.0...HEAD
+[Non publié]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.2.0...HEAD
+[3.2.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.1.0...v3.2.0
 [3.1.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/Bemps17/Pomodotaskv1/releases/tag/v3.0.0
