@@ -185,6 +185,168 @@
     return null;
   }
 
+
+  // ── Saisie rapide en langage naturel ─────────────────────────────────
+  // « Dentiste demain 9h30 #santé !haute tous les mois » →
+  // { title: 'Dentiste', dueDate, dueTime: '09:30', category/tags, priority: 'high', recurrence: 'monthly' }
+  const DAYS_FR = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+  const MONTHS_FR = ['janvier', 'fevrier', 'mars', 'avril', 'mai', 'juin', 'juillet', 'aout', 'septembre', 'octobre', 'novembre', 'decembre'];
+  const MONTH_RE = '(janv(?:ier)?|f[ée]v(?:rier)?|mars|avr(?:il)?|mai|juin|juil(?:let)?|ao[uû]t|sept?(?:embre)?|oct(?:obre)?|nov(?:embre)?|d[ée]c(?:embre)?)\\.?';
+  const B = '(?<=^|[\\s,;(])';          // début de mot (les accents cassent \b)
+  const E = '(?=$|[\\s,;.!?)])';        // fin de mot
+  const deaccent = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const monthIndex = m => { const d = deaccent(m).replace('.', ''); return MONTHS_FR.findIndex(x => x.startsWith(d.slice(0, 3)) && (d.length <= 4 || x.startsWith(d))); };
+  const nextWeekday = (today, dow, strictlyAfter = true) => {
+    let k = strictlyAfter ? addDays(today, 1) : today;
+    while (parseKey(k).getDay() !== dow) k = addDays(k, 1);
+    return k;
+  };
+  const pad = n => String(n).padStart(2, '0');
+
+  function parseQuickAdd(input, { today = todayStr(), categories = [] } = {}) {
+    let text = ` ${String(input || '').trim()} `;
+    const out = { title: '', dueDate: null, dueTime: null, priority: null, category: null, tags: [], recurrence: null };
+    const take = (re, fn) => {
+      text = text.replace(new RegExp(re, 'i'), (...m) => { const keep = fn(m); return keep === false ? m[0] : ' '; });
+    };
+
+    // Priorité : !haute, !h, !!!, !moyenne, !!, !basse, !
+    take(`${B}!(haute|h|urgent|important|moyenne|m|normale|basse|b)${E}`, m => {
+      const w = deaccent(m[1])[0]; out.priority = w === 'h' || w === 'u' || w === 'i' ? 'high' : w === 'b' ? 'low' : 'med';
+    });
+    if (!out.priority) take(`${B}(!{1,3})${E}`, m => { out.priority = ['low', 'med', 'high'][m[1].length - 1]; });
+
+    // #mots : catégorie connue, sinon tag
+    const cats = categories.map(c => [deaccent(c), c]);
+    let tagMatch;
+    while ((tagMatch = text.match(/(^|\s)#([\p{L}\p{N}_-]+)/u))) {
+      const word = tagMatch[2], cat = cats.find(([k]) => k === deaccent(word));
+      if (cat && !out.category) out.category = cat[1]; else if (!out.tags.includes(word)) out.tags.push(word);
+      text = text.replace(tagMatch[0], ' ');
+    }
+
+    // Répétition
+    take(`${B}(tous les jours|chaque jour|quotidien(?:ne)?(?:ment)?)${E}`, () => { out.recurrence = 'daily'; });
+    take(`${B}(en semaine|du lundi au vendredi|jours ouvr[ée]s|lun(?:di)?\\s*-\\s*ven(?:dredi)?)${E}`, () => { out.recurrence = 'weekdays'; });
+    take(`${B}(?:tous les|chaque) (${DAYS_FR.join('|')})s?${E}`, m => { out.recurrence = 'weekly'; out.dueDate = nextWeekday(today, DAYS_FR.indexOf(deaccent(m[1])), false); });
+    take(`${B}(toutes les semaines|chaque semaine|hebdo(?:madaire)?)${E}`, () => { out.recurrence = 'weekly'; });
+    take(`${B}(tous les mois|chaque mois|mensuel(?:le)?(?:ment)?)${E}`, () => { out.recurrence = 'monthly'; });
+
+    // Heure : 9h, 9h30, 09:30, à 14h, midi
+    take(`${B}(?:[àa] )?(\\d{1,2})(?:h|:)(\\d{2})?${E}`, m => {
+      const h = Number(m[1]), mi = Number(m[2] || 0);
+      if (h > 23 || mi > 59 || (m[0].includes(':') && !m[2])) return false;
+      out.dueTime = `${pad(h)}:${pad(mi)}`;
+    });
+    if (!out.dueTime) take(`${B}(?:[àa] )?midi${E}`, () => { out.dueTime = '12:00'; });
+
+    // Date
+    if (!out.dueDate) {
+      take(`${B}(aujourd'hui|aujourd’hui|auj|ce soir|ce matin)${E}`, m => {
+        out.dueDate = today;
+        if (!out.dueTime && /soir/i.test(m[1])) out.dueTime = '19:00';
+        if (!out.dueTime && /matin/i.test(m[1])) out.dueTime = '09:00';
+      });
+      if (!out.dueDate) take(`${B}(apr[eè]s[- ]demain)${E}`, () => { out.dueDate = addDays(today, 2); });
+      if (!out.dueDate) take(`${B}(demain)${E}`, () => { out.dueDate = addDays(today, 1); });
+      if (!out.dueDate) take(`${B}dans (\\d{1,3}) (jours?|semaines?|mois)${E}`, m => {
+        const n = Number(m[1]), u = deaccent(m[2]);
+        if (u.startsWith('jour')) out.dueDate = addDays(today, n);
+        else if (u.startsWith('semaine')) out.dueDate = addDays(today, 7 * n);
+        else { const d = parseKey(today); const t = new Date(d.getFullYear(), d.getMonth() + n, 1); t.setDate(Math.min(d.getDate(), new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate())); out.dueDate = dateKey(t); }
+      });
+      if (!out.dueDate) take(`${B}(?:le |ce |cette )?(${DAYS_FR.join('|')})( prochain| d'apr[eè]s)?${E}`, m => {
+        const d = deaccent(m[1]); const dow = DAYS_FR.findIndex(x => x.startsWith(d.slice(0, 3)));
+        if (dow < 0) return false;
+        out.dueDate = nextWeekday(today, dow, true);
+        if (m[2] && /apr/.test(m[2])) out.dueDate = addDays(out.dueDate, 7);
+      });
+      if (!out.dueDate) take(`${B}(?:le )?(\\d{1,2})/(\\d{1,2})(?:/(\\d{2,4}))?${E}`, m => {
+        const d = Number(m[1]), mo = Number(m[2]) - 1; let y = m[3] ? Number(m[3]) : null;
+        if (y !== null && y < 100) y += 2000;
+        return setDayMonth(d, mo, y);
+      });
+      if (!out.dueDate) take(`${B}(?:le )?(1er|\\d{1,2}) ${MONTH_RE}(?: (\\d{4}))?${E}`, m => {
+        const mo = monthIndex(m[2]); if (mo < 0) return false;
+        return setDayMonth(m[1] === '1er' ? 1 : Number(m[1]), mo, m[3] ? Number(m[3]) : null);
+      });
+      if (!out.dueDate) take(`${B}le (1er|\\d{1,2})${E}`, m => {
+        const day = m[1] === '1er' ? 1 : Number(m[1]); if (day < 1 || day > 31) return false;
+        const t = parseKey(today); let c = new Date(t.getFullYear(), t.getMonth(), day);
+        if (c.getDate() !== day || dateKey(c) < today) c = new Date(t.getFullYear(), t.getMonth() + 1, day);
+        out.dueDate = dateKey(c);
+      });
+    }
+    function setDayMonth(day, month, year) {
+      const t = parseKey(today);
+      let y = year ?? t.getFullYear();
+      let c = new Date(y, month, day);
+      if (c.getMonth() !== month || day < 1) return false;     // 31/02 → pas une date
+      if (year == null && dateKey(c) < today) c = new Date(y + 1, month, day);
+      out.dueDate = dateKey(c);
+    }
+
+    // Une heure ou une répétition sans date : aujourd'hui (le prochain jour ouvré pour « en semaine »)
+    if (!out.dueDate && (out.dueTime || out.recurrence)) {
+      out.dueDate = out.recurrence === 'weekdays' && [0, 6].includes(parseKey(today).getDay()) ? nextWeekday(today, 1) : today;
+    }
+
+    out.title = text.replace(/\s+/g, ' ').trim().replace(/(\s+(à|a|le|la|pour|de|du|ce|cette|,))+$/i, '').replace(/^(,|\s)+/, '').trim();
+    return out;
+  }
+
+
+  // ── Rappels (notifications Android) ──────────────────────────────────
+  // Identifiant numérique stable d'une notification à partir de l'id d'une tâche (31 bits, jamais 0 à 99 : réservés).
+  function notifId(key) {
+    let h = 0;
+    for (const ch of String(key)) h = (Math.imul(h, 31) + ch.codePointAt(0)) | 0;
+    return 100 + (Math.abs(h) % 2_000_000_000);
+  }
+  // Heure locale d'une échéance, en millisecondes
+  function dueMs(t) {
+    if (!t.dueDate || !t.dueTime) return null;
+    const [h, m] = t.dueTime.split(':').map(Number);
+    const d = parseKey(t.dueDate); d.setHours(h, m, 0, 0);
+    return d.getTime();
+  }
+  // Rappels à programmer : tâches non faites avec date et heure, dans les `horizonDays` jours.
+  function planReminders(tasks, { now = Date.now(), offsetMin = 0, horizonDays = 14, max = 60 } = {}) {
+    const until = now + horizonDays * 864e5;
+    return tasks
+      .filter(t => !t.done && !t.deletedAt)
+      .map(t => ({ t, due: dueMs(t) }))
+      .filter(({ due }) => due !== null && due - offsetMin * 60e3 > now && due <= until)
+      .sort((a, b) => a.due - b.due)
+      .slice(0, max)
+      .map(({ t, due }) => ({
+        id: notifId(t.id), taskId: t.id, at: due - offsetMin * 60e3,
+        title: t.title,
+        body: offsetMin ? `Dans ${offsetMin >= 60 ? offsetMin / 60 + ' h' : offsetMin + ' min'} (${t.dueTime})` : `Maintenant (${t.dueTime})`
+      }));
+  }
+  // Résumé du matin pour le jour `day` : null s'il n'y a rien à dire.
+  function morningSummary(tasks, day) {
+    const open = tasks.filter(t => !t.done && !t.deletedAt);
+    const todays = open.filter(t => t.dueDate === day).sort((a, b) => (a.dueTime || '99').localeCompare(b.dueTime || '99'));
+    const late = open.filter(t => t.dueDate && t.dueDate < day);
+    if (!todays.length && !late.length) return null;
+    const parts = [];
+    if (todays.length) parts.push(`${todays.length} tâche${todays.length > 1 ? 's' : ''} aujourd'hui`);
+    if (late.length) parts.push(`${late.length} en retard`);
+    const first = todays.find(t => t.dueTime);
+    const lines = [parts.join(' · ')];
+    if (first) lines.push(`Première à ${first.dueTime.replace(':', 'h')} : ${first.title}`);
+    else if (todays.length) lines.push(todays.slice(0, 3).map(t => t.title).join(', '));
+    return { title: 'Ta journée avec Zenith', body: lines.join('\n') };
+  }
+  // Report d'une heure (arrondi aux 5 minutes), en changeant de jour si besoin
+  function snoozeTarget(now = Date.now(), minutes = 60) {
+    const d = new Date(now + minutes * 60e3);
+    d.setMinutes(Math.ceil(d.getMinutes() / 5) * 5, 0, 0);
+    return { dueDate: dateKey(d), dueTime: `${pad(d.getHours())}:${pad(d.getMinutes())}` };
+  }
+
   // ── Markdown sûr ─────────────────────────────────────────────────────
   // Le HTML produit par marked est nettoyé par DOMPurify : une note importée ou restaurée
   // ne peut plus exécuter de script. Sans DOMPurify, on affiche le texte brut (jamais de HTML non nettoyé).
@@ -199,6 +361,7 @@
     uid, dateKey, todayStr, parseKey, addDays, nowIso, toStamp, escHtml,
     normalizeChecklist, normalizeTask, normalizeNote, normalizeSession,
     isNewer, mergeById, isExpiredTombstone,
-    validateImportData, autoQuadrant, nextOccurrenceDate, safeMarkdown
+    validateImportData, autoQuadrant, nextOccurrenceDate, safeMarkdown, parseQuickAdd,
+    notifId, dueMs, planReminders, morningSummary, snoozeTarget
   };
 });

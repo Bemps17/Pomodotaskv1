@@ -15,7 +15,7 @@ let _sortableInstance = null;
 
 // ===================== CONSTANTS =====================
 // Version de l'app : à changer uniquement via `npm run version -- X.Y.Z` (voir scripts/bump-version.mjs)
-const APP_VERSION = '3.5.0';
+const APP_VERSION = '3.6.0';
 const DB_NAME = 'zenith_v3';
 const DB_VERSION = 3; // voir DB_MIGRATIONS (3 = updatedAt/deletedAt, 3.5.0)
 const LS_SETTINGS = 'zenith_v3_settings';
@@ -34,7 +34,8 @@ const QUADRANT_KEYS = Object.keys(QUADRANTS);
 const {
   uid, dateKey, todayStr, parseKey, addDays, nowIso, escHtml,
   normalizeChecklist, normalizeTask, normalizeNote, normalizeSession,
-  isExpiredTombstone, validateImportData, autoQuadrant, nextOccurrenceDate, safeMarkdown
+  isExpiredTombstone, validateImportData, autoQuadrant, nextOccurrenceDate, safeMarkdown,
+  parseQuickAdd, planReminders, morningSummary, snoozeTarget
 } = window.ZenithCore;
 
 // App Android (Capacitor) : les plugins natifs sont exposés par window.Capacitor.Plugins.
@@ -82,6 +83,12 @@ const DEFAULT_SETTINGS = {
     taskComplete: true,         // petit son quand on coche une tâche
     voiceVolume: 100,
     ambientVolume: 40
+  },
+  reminders: {
+    enabled: true,              // rappels Android des tâches avec une heure
+    offset: 0,                  // minutes avant l'échéance
+    morning: true,              // résumé du matin
+    morningTime: '08:00'
   },
   backup: {
     auto: true,                 // instantané local quotidien
@@ -132,6 +139,7 @@ function loadSettings() {
       settings.completionDates = saved.completionDates || [];
       settings.sound = { ...DEFAULT_SETTINGS.sound, ...(saved.sound || {}) };
       settings.backup = { ...DEFAULT_SETTINGS.backup, ...(saved.backup || {}) };
+      settings.reminders = { ...DEFAULT_SETTINGS.reminders, ...(saved.reminders || {}) };
     }
   } catch(e) {}
 }
@@ -742,6 +750,7 @@ function renderTasks() {
   empty.style.display = 'none';
   const pIcons = { high:'ph-arrow-up', med:'ph-minus', low:'ph-arrow-down' };
   const pLabels = { high:'Haute', med:'Moyenne', low:'Basse' };
+  const focusMins = focusMinutesByTask();
   list.innerHTML = filtered.map(t => {
     const tagsHtml = (t.tags||[]).map(tag => `<span class="task-tag">#${escHtml(tag)}</span>`).join('');
     return `<div class="task-item ${t.priority} ${t.done?'done':''}" data-id="${t.id}">
@@ -757,13 +766,15 @@ function renderTasks() {
           ${t.recurrence?`<span class="task-badge" title="Répétition"><i class="ph ph-repeat" style="font-size:11px"></i> ${RECURRENCE_LABELS[t.recurrence]}</span>`:''}
           ${linkedEventId(t)?`<span class="task-badge" title="Dans ${CAL_NAME}"><i class="ph ${PHONE_CAL ? 'ph-calendar-check' : 'ph-google-logo'}" style="font-size:11px"></i></span>`:''}
           ${t.notes?'<span class="task-badge"><i class="ph ph-paperclip" style="font-size:11px"></i> Note</span>':''}
+          ${focusMins[t.id]?`<span class="task-badge focus-time" title="Temps de focus"><i class="ph ph-timer" style="font-size:11px"></i> ${fmtMinutes(focusMins[t.id])}</span>`:''}
         </div>
         ${tagsHtml?`<div class="task-tags-row">${tagsHtml}</div>`:''}
         ${cardChecklistHtml('task', t, t.subtasks)}
         <div class="task-date">${relDate(t.createdAt)}</div>
       </div>
       <div class="task-actions">
-        <button class="task-action-btn" data-act="openTask" data-id="${escHtml(t.id)}"><i class="ph ph-pencil-simple" style="font-size:14px"></i></button>
+        ${t.done ? '' : `<button class="task-action-btn" data-act="focusTask" data-id="${escHtml(t.id)}" title="Lancer un focus" aria-label="Lancer un focus sur cette tâche"><i class="ph ph-timer" style="font-size:14px"></i></button>`}
+        <button class="task-action-btn" data-act="openTask" data-id="${escHtml(t.id)}" aria-label="Modifier"><i class="ph ph-pencil-simple" style="font-size:14px"></i></button>
         ${settings.currentSort==='manual'?'<div class="task-drag-handle" title="Déplacer"><i class="ph ph-dots-six-vertical" style="font-size:16px"></i></div>':''}
       </div>
     </div>`;
@@ -1335,6 +1346,7 @@ function renderSettingsPanel() {
   document.getElementById('voiceTextFocusInput').value = settings.voiceTextFocus;
   document.getElementById('voiceTextBreakInput').value = settings.voiceTextBreak;
   renderSoundSettings();
+  renderReminderSettings();
   loadBackups().then(renderBackupSettings);
   updateGcalUI();
 }
@@ -1525,13 +1537,14 @@ function renderAgenda() {
   document.querySelectorAll('#agendaViews .view-btn').forEach(b => b.classList.toggle('active', b.dataset.view === agendaState.view));
   updateGcalUI();
   const today = todayStr();
+  const inbox = agendaInboxHtml();
 
   if (agendaState.view === 'day') {
     const key = agendaState.date;
     const items = agendaItemsFor(key);
     const overdue = key === today ? tasks.filter(t => !t.done && t.dueDate && t.dueDate < today).sort((a, b) => a.dueDate.localeCompare(b.dueDate)) : [];
     const allDay = items.filter(i => i.allDay), timed = items.filter(i => !i.allDay);
-    let html = '';
+    let html = inbox;
     if (overdue.length) {
       html += `<div class="ag-section overdue"><div class="section-title"><i class="ph ph-warning"></i> En retard (${overdue.length})</div>
         ${overdue.map(t => `<div class="ag-item ag-task ${t.priority}" data-act="openTask" data-id="${escHtml(t.id)}">
@@ -1551,7 +1564,7 @@ function renderAgenda() {
 
   if (agendaState.view === 'week') {
     const s = weekStart(agendaState.date);
-    body.innerHTML = `<div class="ag-week">${Array.from({ length: 7 }, (_, i) => {
+    body.innerHTML = inbox + `<div class="ag-week">${Array.from({ length: 7 }, (_, i) => {
       const key = addDays(s, i), d = parseKey(key), items = agendaItemsFor(key);
       return `<div class="ag-day ${key === today ? 'today' : ''}">
         <div class="ag-day-head" data-act="agendaDay" data-date="${key}">
@@ -1569,7 +1582,7 @@ function renderAgenda() {
   const { start } = agendaRange('month');
   const month = agendaState.date.slice(0, 7);
   const dows = Array.from({ length: 7 }, (_, i) => parseKey(addDays(start, i)).toLocaleDateString('fr-FR', { weekday:'short' }));
-  body.innerHTML = `<div class="ag-month">
+  body.innerHTML = inbox + `<div class="ag-month">
     ${dows.map(d => `<div class="ag-month-dow">${d}</div>`).join('')}
     ${Array.from({ length: 42 }, (_, i) => {
       const key = addDays(start, i), items = agendaItemsFor(key);
@@ -1592,14 +1605,34 @@ function agendaShift(dir) {
 }
 
 window.wAgendaGoDay = key => { agendaState.date = key; settings.agendaView = 'day'; saveSettings(); renderAgenda(); gcalRefresh(); };
-window.wRescheduleToday = async id => {
+window.wRescheduleToday = id => wPlanTask(id, todayStr());
+async function wPlanTask(id, date) {
   const t = tasks.find(x => x.id === id); if (!t) return;
-  t.dueDate = todayStr();
+  t.dueDate = date;
   await dbPut('tasks', t);
   renderAgenda(); renderTasks();
   if (linkedEventId(t) && calOn()) gcalPushTask(t);
-  showToast('<i class="ph ph-arrow-bend-down-right" style="font-size:13px"></i> Reportée à aujourd\'hui');
-};
+  const label = date === todayStr() ? 'aujourd\'hui' : date === addDays(todayStr(), 1) ? 'demain' : fmtDayShort(date);
+  showToast(`<i class="ph ph-arrow-bend-down-right" style="font-size:13px"></i> Planifiée ${label}`);
+}
+
+// Boîte « À planifier » : tâches sans date (dont celles reçues par partage ou Google Tasks)
+function agendaInboxHtml() {
+  const undated = tasks.filter(t => !t.done && !t.dueDate);
+  if (!undated.length) return '';
+  const today = todayStr(), tomorrow = addDays(today, 1);
+  return `<details class="ag-section ag-inbox" ${settings.agendaInboxOpen ? 'open' : ''} id="agendaInbox">
+    <summary class="section-title"><i class="ph ph-tray"></i> À planifier <span class="ag-inbox-count">${undated.length}</span></summary>
+    <div class="ag-inbox-list">${undated.slice(0, 30).map(t => `<div class="ag-item ag-task ${t.priority}" data-act="openTask" data-id="${escHtml(t.id)}">
+      <span class="ag-title">${escHtml(t.title)}</span>
+      <button class="ag-mini-btn" data-act="planOn" data-id="${escHtml(t.id)}" data-date="${today}">Aujourd'hui</button>
+      <button class="ag-mini-btn" data-act="planOn" data-id="${escHtml(t.id)}" data-date="${tomorrow}">Demain</button>
+    </div>`).join('')}${undated.length > 30 ? `<div class="ag-empty">+${undated.length - 30} autres dans l'onglet Tâches</div>` : ''}</div>
+  </details>`;
+}
+document.getElementById('agendaBody').addEventListener('toggle', e => {
+  if (e.target.id === 'agendaInbox') { settings.agendaInboxOpen = e.target.open; saveSettings(); }
+}, true);
 
 document.getElementById('agendaPrevBtn').addEventListener('click', () => agendaShift(-1));
 document.getElementById('agendaNextBtn').addEventListener('click', () => agendaShift(1));
@@ -2142,6 +2175,7 @@ let _driveAutoTimer = null;
 function markDataChanged(store) {
   if (store === 'backups') return;
   _dataDirty = true;
+  if (store === 'tasks') scheduleRemindersSoon();
   if (settings.backup?.driveAuto) {
     clearTimeout(_driveAutoTimer);
     _driveAutoTimer = setTimeout(driveAutoSave, 60 * 1000);
@@ -2825,16 +2859,24 @@ const EXTERNAL_TAGS = { gtasks: 'google-tasks', share: 'partage', selection: 'pa
 
 async function addExternalTasks(items) {
   const created = [];
-  for (const it of items) {
-    const title = String(it.title || '').trim();
+  for (let it of items) {
+    let title = String(it.title || '').trim();
     if (!title) continue;
+    // Texte partagé ou sélectionné : on comprend « demain 9h #travail » comme dans la saisie rapide
+    if (!it.date && it.source !== 'gtasks') {
+      const q = parseQuickAdd(title, { categories: taskCategories() });
+      if (q.title) title = q.title;
+      it = { ...it, date: q.dueDate, time: q.dueTime, priority: it.priority || q.priority, category: it.category || q.category,
+             recurrence: q.recurrence, extraTags: q.tags };
+    }
     const tag = EXTERNAL_TAGS[it.source];
     const task = normalizeTask({
       id: uid(), title,
       notes: it.notes || '',
       priority: ['high', 'med', 'low'].includes(it.priority) ? it.priority : 'med',
       category: it.category || 'Autre',
-      tags: tag ? [tag] : [],
+      tags: [...(tag ? [tag] : []), ...(it.extraTags || [])],
+      recurrence: it.recurrence || null,
       createdAt: todayStr(),
       dueDate: it.date || null,
       dueTime: it.date ? (it.time || null) : null,
@@ -2883,6 +2925,219 @@ function initExternalInputs() {
   }
 }
 
+// ===================== SAISIE RAPIDE =====================
+// « Dentiste demain 9h30 #santé !haute tous les mois » → une tâche datée, classée, priorisée et répétée.
+function taskCategories() {
+  return [...document.querySelectorAll('#taskCategoryInput option')].map(o => o.value);
+}
+const QA_PRIORITY = { high: 'Haute', med: 'Moyenne', low: 'Basse' };
+function renderQuickAddPreview() {
+  const input = document.getElementById('quickAddInput');
+  const box = document.getElementById('quickAddPreview');
+  const val = input.value.trim();
+  document.getElementById('quickAddBtn').disabled = !val;
+  if (!val) { box.innerHTML = ''; return; }
+  const q = parseQuickAdd(val, { categories: taskCategories() });
+  const chip = (icon, text, cls = '') => `<span class="qa-chip ${cls}"><i class="ph ${icon}"></i> ${escHtml(text)}</span>`;
+  const parts = [chip('ph-check-square', q.title || '…', 'title')];
+  if (q.dueDate) parts.push(chip('ph-calendar-blank', q.dueDate === todayStr() ? "Aujourd'hui" : fmtDayShort(q.dueDate)));
+  if (q.dueTime) parts.push(chip('ph-clock', q.dueTime.replace(':', 'h')));
+  if (q.recurrence) parts.push(chip('ph-repeat', RECURRENCE_LABELS[q.recurrence]));
+  if (q.priority) parts.push(chip('ph-fire-simple', QA_PRIORITY[q.priority]));
+  if (q.category) parts.push(chip('ph-folder-simple', q.category));
+  q.tags.forEach(tag => parts.push(chip('ph-hash', tag)));
+  box.innerHTML = parts.join('');
+}
+async function quickAddSubmit(e) {
+  e?.preventDefault();
+  const input = document.getElementById('quickAddInput');
+  const val = input.value.trim();
+  if (!val) return;
+  input.value = ''; renderQuickAddPreview();   // vidé tout de suite : on peut enchaîner la saisie suivante
+  const q = parseQuickAdd(val, { categories: taskCategories() });
+  const task = normalizeTask({
+    id: uid(), title: q.title || val, priority: q.priority || 'med', category: q.category || 'Autre',
+    tags: q.tags, dueDate: q.dueDate, dueTime: q.dueTime, recurrence: q.recurrence, createdAt: todayStr(),
+    sortOrder: -1
+  });
+  tasks.unshift(task);
+  await dbPut('tasks', task);
+  buildFuseIndexes(); renderTasks(); renderAgenda(); updatePomoTaskSelect(); renderDashboard();
+  SoundBank.playUi('tick');
+  showUndoToast(`<i class="ph ph-check" style="font-size:13px"></i> Ajoutée : ${escHtml(task.title)}${task.dueDate ? ' · ' + fmtDayShort(task.dueDate) : ''}`, async () => {
+    tasks = tasks.filter(t => t.id !== task.id);
+    await dbDelete('tasks', task.id);
+    buildFuseIndexes(); renderTasks(); renderAgenda(); updatePomoTaskSelect();
+  });
+}
+function initQuickAdd() {
+  document.getElementById('quickAddInput').addEventListener('input', renderQuickAddPreview);
+  document.getElementById('quickAddForm').addEventListener('submit', quickAddSubmit);
+  renderQuickAddPreview();
+}
+
+// ===================== FOCUS DEPUIS UNE TÂCHE =====================
+function focusMinutesByTask() {
+  const out = {};
+  for (const s of sessions) if (s.type === 'focus' && s.taskId) out[s.taskId] = (out[s.taskId] || 0) + (Number(s.duration) || 0);
+  return out;
+}
+function fmtMinutes(m) { return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ' ' + String(m % 60).padStart(2, '0') : ''}`; }
+function focusOnTask(id) {
+  const task = tasks.find(t => t.id === id); if (!task) return;
+  navigateTo('pomodoro'); settings.activeTab = 'pomodoro'; saveSettings();
+  updatePomoTaskSelect();
+  const sel = document.getElementById('pomoTaskLink');
+  sel.value = id; pomo.linkedTask = id;
+  if (!pomo.running) { if (pomo.mode !== 'focus') pomoSetMode('focus'); startPomo(); }
+  showToast(`<i class="ph ph-timer" style="font-size:13px"></i> Focus : ${escHtml(task.title)}`);
+}
+
+// ===================== RAPPELS (Android) =====================
+// Notifications programmées sur le téléphone : elles sonnent même app fermée et sans réseau.
+// Tout est reprogrammé après chaque modification des tâches (les anciennes sont annulées).
+const LocalNotif = NativePlugins.LocalNotifications;
+const REMINDERS_ON = IS_NATIVE && !!LocalNotif;
+const MORNING_BASE_ID = 10;          // 10 à 16 : résumés des 7 prochains matins
+const reminderState = { exact: null, permission: null, count: 0, asked: false };
+let _reminderTimer = null;
+
+function scheduleRemindersSoon() {
+  if (!REMINDERS_ON) return;
+  clearTimeout(_reminderTimer);
+  _reminderTimer = setTimeout(rescheduleReminders, 1500);
+}
+
+async function remindersPermission({ ask = false } = {}) {
+  try {
+    let { display } = await LocalNotif.checkPermissions();
+    if (display !== 'granted' && ask) ({ display } = await LocalNotif.requestPermissions());
+    reminderState.permission = display;
+    return display === 'granted';
+  } catch (e) { return false; }
+}
+
+async function rescheduleReminders() {
+  if (!REMINDERS_ON) return;
+  const r = settings.reminders;
+  try {
+    const { notifications = [] } = await LocalNotif.getPending();
+    const ours = notifications.filter(n => n.extra?.zenith);
+    if (ours.length) await LocalNotif.cancel({ notifications: ours.map(n => ({ id: n.id })) });
+    reminderState.count = 0;
+    if (!r.enabled && !r.morning) { renderReminderSettings(); return; }
+
+    const plan = r.enabled ? planReminders(tasks, { offsetMin: Number(r.offset) || 0 }) : [];
+    const mornings = [];
+    if (r.morning) {
+      const [h, m] = (r.morningTime || '08:00').split(':').map(Number);
+      for (let i = 0; i < 7; i++) {
+        const day = addDays(todayStr(), i), at = parseKey(day); at.setHours(h, m, 0, 0);
+        if (at.getTime() <= Date.now()) continue;
+        const sum = morningSummary(tasks, day);
+        if (sum) mornings.push({ id: MORNING_BASE_ID + i, day, at: at.getTime(), ...sum });
+      }
+    }
+    if (!plan.length && !mornings.length) { renderReminderSettings(); return; }
+    // La permission n'est demandée qu'une fois, au premier rappel utile
+    const ok = await remindersPermission({ ask: !reminderState.asked && !localStorage.getItem('zenith_notif_asked') });
+    reminderState.asked = true; localStorage.setItem('zenith_notif_asked', '1');
+    if (!ok) { renderReminderSettings(); return; }
+    try { reminderState.exact = (await LocalNotif.checkExactNotificationSetting()).exact_alarm === 'granted'; } catch (e) { reminderState.exact = null; }
+
+    const notifs = [
+      ...plan.map(p => ({
+        id: p.id, title: p.title, body: p.body, channelId: 'zenith-reminders', smallIcon: 'ic_stat_zenith',
+        actionTypeId: 'zenith-task', extra: { zenith: 'task', taskId: p.taskId },
+        schedule: { at: new Date(p.at), allowWhileIdle: true }, isExactNotification: !!reminderState.exact
+      })),
+      ...mornings.map(m => ({
+        id: m.id, title: m.title, body: m.body, largeBody: m.body, channelId: 'zenith-morning', smallIcon: 'ic_stat_zenith',
+        extra: { zenith: 'morning', day: m.day },
+        schedule: { at: new Date(m.at), allowWhileIdle: true }, isExactNotification: false
+      }))
+    ];
+    await LocalNotif.schedule({ notifications: notifs });
+    reminderState.count = plan.length;
+  } catch (e) { console.warn('[rappels]', e); }
+  renderReminderSettings();
+}
+
+async function onReminderAction({ actionId, notification }) {
+  const extra = notification?.extra || {};
+  if (extra.zenith === 'morning') { navigateTo('agenda'); return; }
+  if (extra.zenith !== 'task') return;
+  const task = tasks.find(t => t.id === extra.taskId);
+  if (!task) return;
+  if (actionId === 'done') {
+    if (!task.done) await wToggleTask(task.id);
+  } else if (actionId === 'snooze') {
+    Object.assign(task, snoozeTarget());
+    await dbPut('tasks', task);
+    renderTasks(); renderAgenda();
+    if (linkedEventId(task) && calOn()) gcalPushTask(task);
+    showToast(`<i class="ph ph-alarm" style="font-size:13px"></i> Reportée à ${task.dueTime.replace(':', 'h')}`);
+  } else {
+    navigateTo('tasks'); openTaskModal(task);
+  }
+}
+
+async function initReminders() {
+  document.getElementById('remindersNative').style.display = REMINDERS_ON ? '' : 'none';
+  document.getElementById('remindersWebHint').style.display = REMINDERS_ON ? 'none' : '';
+  if (!REMINDERS_ON) return;
+  try {
+    await LocalNotif.createChannel({ id: 'zenith-reminders', name: 'Rappels de tâches', description: "À l'heure d'une tâche", importance: 4, vibration: true });
+    await LocalNotif.createChannel({ id: 'zenith-morning', name: 'Résumé du matin', description: 'Ta journée en un coup d\'œil', importance: 3 });
+    await LocalNotif.registerActionTypes({ types: [{ id: 'zenith-task', actions: [
+      { id: 'done', title: 'Fait' },
+      { id: 'snooze', title: 'Reporter 1 h' }
+    ] }] });
+    LocalNotif.addListener('localNotificationActionPerformed', onReminderAction);
+  } catch (e) { console.warn('[rappels] init', e); }
+  rescheduleReminders();
+  NativePlugins.App?.addListener?.('resume', scheduleRemindersSoon);
+}
+
+function renderReminderSettings() {
+  if (!REMINDERS_ON) return;
+  const r = settings.reminders;
+  document.getElementById('remindersEnabledInput').checked = !!r.enabled;
+  document.getElementById('remindersOffsetInput').value = String(r.offset || 0);
+  document.getElementById('remindersOffsetInput').disabled = !r.enabled;
+  document.getElementById('morningEnabledInput').checked = !!r.morning;
+  document.getElementById('morningTimeInput').value = r.morningTime || '08:00';
+  document.getElementById('morningTimeInput').disabled = !r.morning;
+  document.getElementById('remindersExactBtn').style.display = (r.enabled && reminderState.exact === false) ? '' : 'none';
+  const status = document.getElementById('remindersStatus');
+  if (reminderState.permission && reminderState.permission !== 'granted') {
+    status.textContent = "Les notifications sont bloquées pour Zenith : autorise-les dans les réglages Android (Applis › Zenith › Notifications).";
+  } else if (r.enabled) {
+    status.textContent = reminderState.count
+      ? `${reminderState.count} rappel${reminderState.count > 1 ? 's' : ''} programmé${reminderState.count > 1 ? 's' : ''} pour les 14 prochains jours.`
+      : 'Aucune tâche avec une heure dans les 14 prochains jours.';
+    if (reminderState.exact === false) status.textContent += ' Sans l\'autorisation « Alarmes et rappels », Android peut les décaler de quelques minutes.';
+  } else status.textContent = '';
+}
+function saveReminders(patch) {
+  Object.assign(settings.reminders, patch); saveSettings();
+  renderReminderSettings(); rescheduleReminders();
+}
+document.getElementById('remindersEnabledInput').addEventListener('change', async e => {
+  if (e.target.checked && REMINDERS_ON) await remindersPermission({ ask: true });
+  saveReminders({ enabled: e.target.checked });
+});
+document.getElementById('remindersOffsetInput').addEventListener('change', e => saveReminders({ offset: Number(e.target.value) }));
+document.getElementById('morningEnabledInput').addEventListener('change', async e => {
+  if (e.target.checked && REMINDERS_ON) await remindersPermission({ ask: true });
+  saveReminders({ morning: e.target.checked });
+});
+document.getElementById('morningTimeInput').addEventListener('change', e => { if (e.target.value) saveReminders({ morningTime: e.target.value }); });
+document.getElementById('remindersExactBtn').addEventListener('click', async () => {
+  try { await LocalNotif.changeExactNotificationSetting(); } catch (e) {}
+  rescheduleReminders();
+});
+
 // ===================== ACTIONS (data-act) =====================
 // Les boutons générés en HTML portent data-act="<action>" au lieu d'un onclick en ligne :
 // la politique de sécurité (CSP) interdit les scripts en ligne. Un seul écouteur ici ;
@@ -2902,6 +3157,8 @@ const ACTIONS = {
   noteToTask: d => convertNoteToTask(d.id),
   openPhoneCal: d => wOpenPhoneCal(Number(d.ms) || 0),
   rescheduleToday: d => wRescheduleToday(d.id),
+  planOn: d => wPlanTask(d.id, d.date),
+  focusTask: d => focusOnTask(d.id),
   newTaskOn: d => openTaskModal(null, d.date),
   agendaDay: d => wAgendaGoDay(d.date),
   backupRestore: (d, e, el) => wRestoreBackup(d.id, el),
@@ -2963,6 +3220,10 @@ async function initApp() {
 
   // Sauvegardes automatiques sur l'appareil
   initBackups();
+
+  // Saisie rapide et rappels Android
+  initQuickAdd();
+  initReminders();
 
   // Google Tasks (Gemini), agenda du téléphone, boîte de réception Android
   initExternalInputs();

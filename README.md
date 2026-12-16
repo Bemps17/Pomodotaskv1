@@ -4,7 +4,10 @@ Application de productivité offline-first : gestion de tâches, timer Pomodoro,
 
 ## ✨ Fonctionnalités
 
-- **Agenda** — vues Jour / Semaine / Mois, tâches en retard avec report en un clic
+- **Saisie rapide** — « Dentiste demain 9h30 #santé !haute tous les mois » : date, heure, catégorie, priorité et répétition comprises (voir plus bas)
+- **Rappels Android** — notification à l'heure d'une tâche (ou avant), avec « Fait » et « Reporter 1 h » ; résumé du matin
+- **Agenda** — vues Jour / Semaine / Mois, boîte « À planifier » pour les tâches sans date, tâches en retard avec report en un clic
+- **Focus depuis une tâche** — bouton minuteur sur la carte, temps de focus affiché sur la tâche
 - **Tâches** — échéance (date, heure, durée), répétition (quotidienne, lun → ven, hebdo, mensuelle), priorités, catégories, tags, sous-tâches visibles sur la carte (appui long pour modifier), drag & drop manuel
 - **Matrice d'Eisenhower** — urgent × important, classement automatique ou par glisser-déposer
 - **Notes ⇄ tâches** — une note devient une tâche en un appui, et inversement
@@ -18,6 +21,19 @@ Application de productivité offline-first : gestion de tâches, timer Pomodoro,
 - **Cloud Sync** — sauvegarde JSON sur Google Drive (optionnel)
 - **PWA** — installable, 100% offline grâce au Service Worker
 - **App Android** — via Capacitor : agenda du téléphone, partage vers Zenith, raccourcis, import Google Tasks (ce que tu dictes à Gemini). Voir [ANDROID.md](ANDROID.md)
+
+## ⚡ Saisie rapide
+
+| Écrire | Compris comme |
+|--------|---------------|
+| `aujourd'hui`, `demain`, `après-demain`, `ce soir` (19 h), `ce matin` (9 h) | date (et heure) |
+| `lundi`, `samedi prochain`, `dans 3 jours`, `dans 2 semaines`, `le 12`, `12/01`, `3 mars` | date (toujours la prochaine) |
+| `9h`, `9h30`, `14:00`, `à 18h`, `midi` | heure (sans date : aujourd'hui) |
+| `!haute` `!h` `!!!` · `!moyenne` `!!` · `!basse` `!` | priorité |
+| `#santé` | catégorie si elle existe, sinon tag |
+| `tous les jours`, `en semaine`, `tous les mardis`, `toutes les semaines`, `tous les mois` | répétition |
+
+Le même texte partagé vers l'app Android (menu Partager ou sélection « Ajouter à Zenith ») est compris de la même façon.
 
 ## 🚀 Déploiement
 
