@@ -1,10 +1,13 @@
 {
   "name": "zenith",
-  "version": "1.0.0",
+  "version": "3.2.0",
   "private": true,
   "engines": { "node": ">=24" },
-  "description": "Zenith — organiseur de vie (PWA + app Android Capacitor)",
+  "description": "Zenith — organiseur de vie (PWA + app Android Capacitor) : agenda, tâches, Pomodoro, notes et statistiques",
   "scripts": {
+    "start": "npx --yes serve .",
+    "check": "node --check app.js && node --check sw.js && node scripts/bump-version.mjs --check",
+    "version": "node scripts/bump-version.mjs",
     "build:web": "node scripts/build-web.mjs",
     "android:sync": "npm run build:web && cap sync android",
     "android:open": "cap open android",
@@ -19,5 +22,6 @@
   },
   "devDependencies": {
     "@capacitor/cli": "^9.2.0"
-  }
+  },
+  "license": "MIT"
 }

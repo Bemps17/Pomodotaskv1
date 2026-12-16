@@ -1167,3 +1167,6 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance:none; width:17px;
   .ag-chip.event { background:#64B5F6; }
   .ag-more { font-size:.6rem; }
 }
+
+.app-version-row { text-align:center; font-size:.72rem; color:var(--text-3); margin:4px 0 14px; }
+.app-version-row a { color:var(--accent); text-decoration:none; }

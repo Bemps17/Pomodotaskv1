@@ -5,6 +5,8 @@
 let _sortableInstance = null;
 
 // ===================== CONSTANTS =====================
+// Version de l'app : à changer uniquement via `npm run version -- X.Y.Z` (voir scripts/bump-version.mjs)
+const APP_VERSION = '3.2.0';
 const DB_NAME = 'zenith_v3';
 const DB_VERSION = 1;
 const LS_SETTINGS = 'zenith_v3_settings';
@@ -3027,6 +3029,14 @@ async function initApp() {
 
   // Restore sort chips
   document.querySelectorAll('#sortChips .chip').forEach(c => c.classList.toggle('active', c.dataset.sort === settings.currentSort));
+
+  // Version affichée dans les paramètres + annonce après une mise à jour
+  document.getElementById('appVersion').textContent = 'v' + APP_VERSION;
+  const lastSeen = localStorage.getItem('zenith_last_version');
+  if (lastSeen && lastSeen !== APP_VERSION) {
+    setTimeout(() => showToast(`<i class="ph ph-sparkle" style="font-size:13px"></i> Zenith mis à jour en v${APP_VERSION}`, 4000), 800);
+  }
+  localStorage.setItem('zenith_last_version', APP_VERSION);
 
   // Google Tasks (Gemini), agenda du téléphone, boîte de réception Android
   initExternalInputs();

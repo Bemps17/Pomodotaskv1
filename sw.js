@@ -4,7 +4,7 @@
 //          → les fetch qui échouent reçoivent un vrai 503, pas un 200 trompeur
 // =====================================================================
 
-const CACHE_NAME  = 'zenith-v5';  // ← bumped (Agenda) → force rechargement index.html + app.js
+const CACHE_NAME  = 'zenith-3.2.0';  // ← suit la version de l'app (scripts/bump-version.mjs) → force le rechargement à chaque release
 const SOUND_CACHE = 'zenith-sounds-v1';
 
 // Icônes à la racine (FIX 4 — plus de /icons/)
@@ -16,7 +16,7 @@ const PRECACHE_URLS = [
   '/manifest.json',
   '/icon-192x192.png',
   '/icon-512x512.png',
-  '/favicon.webp',
+  '/favicon.ico',
 ];
 
 // ── Installation ──────────────────────────────────────────────────────

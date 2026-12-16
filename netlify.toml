@@ -38,6 +38,6 @@
     Cache-Control = "public, max-age=604800"
 
 [[headers]]
-  for = "/favicon.webp"
+  for = "/favicon.ico"
   [headers.values]
     Cache-Control = "public, max-age=604800"

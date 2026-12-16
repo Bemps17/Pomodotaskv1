@@ -12,7 +12,7 @@
 <meta name="description" content="Productivité offline-first : tâches, Pomodoro, notes, statistiques.">
 <link rel="manifest" href="/manifest.json">
 <!-- FIX 4 — Icônes à la racine, plus de /icons/ -->
-<link rel="icon" href="/favicon.webp">
+<link rel="icon" href="/favicon.ico">
 <link rel="apple-touch-icon" href="/icon-192x192.png">
 
 <!-- Fonts -->
@@ -579,6 +579,11 @@ if ("serviceWorker" in navigator && !(window.Capacitor && window.Capacitor.isNat
           Dis à Gemini « ajoute la tâche… » : il l'enregistre dans Google Tasks, et Zenith la récupère. Active l'<b>API Google Tasks</b> dans la console Google Cloud (même Client ID).
           Sur Android, tu peux aussi partager un texte vers Zenith, ou sélectionner un texte puis « Ajouter à Zenith ».
         </div>
+      </div>
+
+      <div class="app-version-row">
+        Zenith <span id="appVersion"></span> ·
+        <a href="https://github.com/Bemps17/Pomodotaskv1/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Nouveautés</a>
       </div>
 
       <!-- Installation PWA -->
