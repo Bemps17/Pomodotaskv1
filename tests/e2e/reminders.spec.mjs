@@ -27,6 +27,8 @@ test.beforeEach(async ({ page }) => {
 async function openApp(page) {
   await page.goto('/');
   await page.waitForFunction(() => window.ZenithCore && document.querySelector('#taskList'));
+  // L'app s'ouvre sur « Aujourd'hui » depuis la v3.7 : ces tests partent de l'onglet Tâches
+  await page.locator('.nav-item[data-tab="tasks"]').click();
 }
 
 test('une tâche avec une heure est programmée, et « Fait » la coche', async ({ page }) => {

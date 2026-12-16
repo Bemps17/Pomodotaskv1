@@ -4,9 +4,11 @@ Application de productivité offline-first : gestion de tâches, timer Pomodoro,
 
 ## ✨ Fonctionnalités
 
+- **Aujourd'hui** — écran d'accueil : 3 priorités du jour, prochaine échéance, retards à rattraper en un appui, progression du jour
+- **Material You** — couleurs du fond d'écran sur Android 12+, thème auto (suit le téléphone), noir pur AMOLED
 - **Saisie rapide** — « Dentiste demain 9h30 #santé !haute tous les mois » : date, heure, catégorie, priorité et répétition comprises (voir plus bas)
 - **Rappels Android** — notification à l'heure d'une tâche (ou avant), avec « Fait » et « Reporter 1 h » ; résumé du matin
-- **Agenda** — vues Jour / Semaine / Mois, boîte « À planifier » pour les tâches sans date, tâches en retard avec report en un clic
+- **Agenda** — vues Jour / Semaine / Mois, boîte « À planifier » pour les tâches sans date, tâches en retard avec report en un clic, glisser-déposer d'un jour à l'autre en vue semaine
 - **Focus depuis une tâche** — bouton minuteur sur la carte, temps de focus affiché sur la tâche
 - **Tâches** — échéance (date, heure, durée), répétition (quotidienne, lun → ven, hebdo, mensuelle), priorités, catégories, tags, sous-tâches visibles sur la carte (appui long pour modifier), drag & drop manuel
 - **Matrice d'Eisenhower** — urgent × important, classement automatique ou par glisser-déposer

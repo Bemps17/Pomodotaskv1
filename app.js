@@ -15,7 +15,7 @@ let _sortableInstance = null;
 
 // ===================== CONSTANTS =====================
 // Version de l'app : à changer uniquement via `npm run version -- X.Y.Z` (voir scripts/bump-version.mjs)
-const APP_VERSION = '3.6.0';
+const APP_VERSION = '3.7.0';
 const DB_NAME = 'zenith_v3';
 const DB_VERSION = 3; // voir DB_MIGRATIONS (3 = updatedAt/deletedAt, 3.5.0)
 const LS_SETTINGS = 'zenith_v3_settings';
@@ -35,7 +35,7 @@ const {
   uid, dateKey, todayStr, parseKey, addDays, nowIso, escHtml,
   normalizeChecklist, normalizeTask, normalizeNote, normalizeSession,
   isExpiredTombstone, validateImportData, autoQuadrant, nextOccurrenceDate, safeMarkdown,
-  parseQuickAdd, planReminders, morningSummary, snoozeTarget
+  parseQuickAdd, planReminders, morningSummary, snoozeTarget, accentFromHex, resolveTheme, todayPlan, greeting
 } = window.ZenithCore;
 
 // App Android (Capacitor) : les plugins natifs sont exposés par window.Capacitor.Plugins.
@@ -54,7 +54,8 @@ const ACCENT_PRESETS = [
 ];
 
 const DEFAULT_SETTINGS = {
-  theme: 'dark',
+  theme: 'auto',                // 'dark' | 'light' | 'auto' (suit le téléphone)
+  trueBlack: false,             // fond noir pur en thème sombre (écrans AMOLED)
   accentPreset: 0,
   fontSize: 15,
   pomoDurations: { focus: 25, short: 5, long: 15 },
@@ -148,16 +149,32 @@ function saveSettings() {
 }
 
 // ===================== THEME & APPEARANCE =====================
+// Thème : sombre, clair, ou automatique (suit le réglage du téléphone / de l'ordinateur)
+const darkQuery = window.matchMedia?.('(prefers-color-scheme: dark)');
+const THEME_ICONS = { dark: 'ph-moon', light: 'ph-sun', auto: 'ph-circle-half' };
+const THEME_LABELS = { dark: 'Thème sombre', light: 'Thème clair', auto: 'Thème automatique' };
 function applyTheme(theme) {
-  document.documentElement.classList.add('theme-anim');
-  document.documentElement.setAttribute('data-theme', theme);
+  const resolved = resolveTheme(theme, !!darkQuery?.matches);
+  const root = document.documentElement;
+  root.classList.add('theme-anim');
+  root.setAttribute('data-theme', resolved);
+  root.toggleAttribute('data-black', resolved === 'dark' && !!settings.trueBlack);
   const themeBtn = document.getElementById('themeToggleBtn');
-  themeBtn.innerHTML = theme === 'dark' ? '<i class="ph ph-sun"></i>' : '<i class="ph ph-moon"></i>';
-  document.getElementById('metaThemeColor').content = theme === 'dark' ? '#0f0f1a' : '#f3eeff';
-  setTimeout(() => document.documentElement.classList.remove('theme-anim'), 500);
+  themeBtn.innerHTML = `<i class="ph ${THEME_ICONS[theme] || THEME_ICONS.dark}"></i>`;
+  themeBtn.setAttribute('aria-label', `${THEME_LABELS[theme] || THEME_LABELS.dark} (changer)`);
+  themeBtn.title = THEME_LABELS[theme] || '';
+  document.getElementById('metaThemeColor').content = resolved === 'dark' ? (settings.trueBlack ? '#000000' : '#0f0f1a') : '#f3eeff';
+  document.querySelectorAll('#themeChoice [data-theme-choice]').forEach(b => b.classList.toggle('active', b.dataset.themeChoice === theme));
+  setTimeout(() => root.classList.remove('theme-anim'), 500);
   if (chartsInitialized) setTimeout(renderCharts, 100);
 }
-
+darkQuery?.addEventListener?.('change', () => {
+  if (settings.theme === 'auto') { applyTheme('auto'); applyAccent(settings.accentPreset); renderAccentPresets(); }
+});
+function setTheme(theme) {
+  settings.theme = theme;
+  applyTheme(theme); applyAccent(settings.accentPreset); renderAccentPresets(); saveSettings();
+}
 function applyFontSize(sz) {
   // Write directly to html font-size → all rem/em units in the app scale
   document.documentElement.style.fontSize = sz + 'px';
@@ -167,29 +184,40 @@ function applyFontSize(sz) {
   if (slider) slider.value = sz;
 }
 
-function applyAccent(presetIdx) {
+// Couleurs dynamiques d'Android 12+ (Material You), lues une fois par le plugin natif ZenithTheme
+let systemColors = null;
+async function loadSystemColors() {
+  try {
+    const c = await NativePlugins.ZenithTheme?.getColors?.();
+    if (c?.supported && c.accent) systemColors = c;
+  } catch (e) {}
+  renderAccentPresets();
+  if (settings.accentPreset === 'system') applyAccent('system');
+}
+function accentHsl(presetIdx, isDark) {
+  if (presetIdx === 'system' && systemColors) return accentFromHex(systemColors.accent, isDark);
   const preset = ACCENT_PRESETS[presetIdx] || ACCENT_PRESETS[0];
+  return isDark ? preset.dark : preset.light;
+}
+function applyAccent(presetIdx) {
   const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
-  const [h, s, l] = isDark ? preset.dark : preset.light;
+  const [h, s, l] = accentHsl(presetIdx, isDark);
   document.documentElement.style.setProperty('--accent-h', h);
   document.documentElement.style.setProperty('--accent-s', s + '%');
   document.documentElement.style.setProperty('--accent-l', l + '%');
-  // Update active dot in settings
-  document.querySelectorAll('.accent-preset').forEach((el, i) => {
-    el.classList.toggle('active', i === presetIdx);
+  document.querySelectorAll('.accent-preset').forEach(el => {
+    el.classList.toggle('active', el.dataset.i === String(presetIdx));
   });
 }
-
 function renderAccentPresets() {
   const container = document.getElementById('accentPresets');
   if (!container) return;
-  container.innerHTML = ACCENT_PRESETS.map((p, i) => {
-    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
-    const [h,s,l] = isDark ? p.dark : p.light;
-    return `<div class="accent-preset ${i === settings.accentPreset ? 'active' : ''}"
-      style="background:hsl(${h},${s}%,${l}%)"
-      data-act="accent" data-i="${i}"></div>`;
-  }).join('');
+  const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+  const dot = (key, label, [h, s, l], extra = '') => `<button class="accent-preset ${String(settings.accentPreset) === String(key) ? 'active' : ''} ${extra}"
+      style="background:hsl(${h},${s}%,${l}%)" data-act="accent" data-i="${key}" aria-label="${label}" title="${label}"></button>`;
+  const names = ['Orange', 'Cyan', 'Vert', 'Rose', 'Violet', 'Orange profond'];
+  container.innerHTML = (systemColors ? dot('system', 'Couleurs du téléphone (Material You)', accentHsl('system', isDark), 'system') : '')
+    + ACCENT_PRESETS.map((p, i) => dot(i, names[i] || `Couleur ${i + 1}`, isDark ? p.dark : p.light)).join('');
 }
 window.selectAccentPreset = (i) => {
   settings.accentPreset = i;
@@ -371,11 +399,12 @@ function navigateTo(tab) {
   document.querySelector(`.nav-item[data-tab="${tab}"]`)?.classList.add('active');
   if (window.anime) anime({ targets: panel, opacity:[0,1], translateY:[10,0], duration:280, easing:'easeOutCubic' });
   const fab = document.getElementById('fabBtn');
-  const showFab = ['tasks','notes','agenda'].includes(tab);
+  const showFab = ['today','tasks','notes','agenda'].includes(tab);
   fab.style.opacity = showFab ? '1' : '0';
   fab.style.transform = showFab ? 'scale(1)' : 'scale(0.7)';
   fab.style.pointerEvents = showFab ? 'all' : 'none';
   settings.activeTab = tab;
+  if (tab === 'today') renderToday();
   if (tab === 'dashboard') renderDashboard();
   if (tab === 'agenda') { renderAgenda(); gcalRefresh(); }
   if (tab === 'pomodoro') { renderPomoHistory(); updatePomoTaskSelect(); }
@@ -385,14 +414,35 @@ function navigateTo(tab) {
 document.querySelectorAll('.nav-item').forEach(btn => btn.addEventListener('click', () => navigateTo(btn.dataset.tab)));
 
 // ===================== MODAL =====================
+// Fenêtres : le focus va dans la fenêtre à l'ouverture, y reste (Tab), Échap ferme,
+// et le focus revient sur le bouton qui l'a ouverte.
+const modalOpeners = {};
+const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 window.closeModal = function(id) {
   document.getElementById(id).classList.remove('open');
-  document.body.style.overflow = '';
+  if (!document.querySelector('.modal-overlay.open')) document.body.style.overflow = '';
+  const opener = modalOpeners[id]; delete modalOpeners[id];
+  if (opener?.isConnected) opener.focus({ preventScroll: true });
 }
 function openModal(id) {
-  document.getElementById(id).classList.add('open');
+  const mo = document.getElementById(id);
+  modalOpeners[id] = document.activeElement;
+  mo.classList.add('open');
   document.body.style.overflow = 'hidden';
+  // Sur mobile on ne force pas le clavier : on vise le bouton de fermeture
+  setTimeout(() => mo.querySelector('.sheet-close-btn, #closeSettingsBtn')?.focus({ preventScroll: true }) || mo.querySelector(FOCUSABLE)?.focus({ preventScroll: true }), 60);
 }
+document.addEventListener('keydown', e => {
+  const mo = [...document.querySelectorAll('.modal-overlay.open')].pop();
+  if (!mo) return;
+  if (e.key === 'Escape') { e.preventDefault(); closeModal(mo.id); return; }
+  if (e.key !== 'Tab') return;
+  const list = [...mo.querySelectorAll(FOCUSABLE)].filter(el => el.offsetParent !== null);
+  if (!list.length) return;
+  const first = list[0], last = list[list.length - 1];
+  if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+});
 document.querySelectorAll('.modal-overlay').forEach(mo => {
   mo.addEventListener('click', e => { if (e.target === mo) closeModal(mo.id); });
 });
@@ -452,7 +502,8 @@ window.toggleTagFilter = (tag) => {
 // ===================== FAB =====================
 document.getElementById('fabBtn').addEventListener('click', () => {
   if (window.anime) anime({ targets:'#fabBtn', rotate:[0,90,0], duration:350, easing:'easeOutBack' });
-  if (settings.activeTab === 'tasks') openTaskModal();
+  if (settings.activeTab === 'today') openTaskModal(null, todayStr());
+  else if (settings.activeTab === 'tasks') openTaskModal();
   else if (settings.activeTab === 'agenda') openTaskModal(null, agendaState.date);
   else if (settings.activeTab === 'notes') openNoteModal();
 });
@@ -754,7 +805,7 @@ function renderTasks() {
   list.innerHTML = filtered.map(t => {
     const tagsHtml = (t.tags||[]).map(tag => `<span class="task-tag">#${escHtml(tag)}</span>`).join('');
     return `<div class="task-item ${t.priority} ${t.done?'done':''}" data-id="${t.id}">
-      <div class="task-check ${t.done?'checked':''}" id="chk-${t.id}" data-act="toggleTask" data-id="${escHtml(t.id)}">
+      <div class="task-check ${t.done?'checked':''}" id="chk-${t.id}" data-act="toggleTask" data-id="${escHtml(t.id)}" role="checkbox" aria-checked="${!!t.done}" aria-label="Terminer ${escHtml(t.title)}" tabindex="0">
         ${t.done?'<i class="ph-fill ph-check" style="font-size:11px"></i>':''}
       </div>
       <div class="task-body">
@@ -828,7 +879,7 @@ function renderMatrix(filtered) {
         <div class="quad-hint">${QUADRANTS[k].hint}</div></div>
       <div class="quad-list" data-q="${k}">${items.map(t => `
         <div class="quad-item ${t.priority}" data-id="${t.id}" data-act="openTask" data-id="${escHtml(t.id)}">
-          <div class="task-check" data-act="toggleTask" data-id="${escHtml(t.id)}" id="chk-${t.id}"></div>
+          <div class="task-check" data-act="toggleTask" data-id="${escHtml(t.id)}" id="chk-${t.id}" role="checkbox" aria-checked="false" aria-label="Terminer ${escHtml(t.title)}" tabindex="0"></div>
           <div class="quad-item-body"><div class="quad-item-title">${escHtml(t.title)}</div>
             ${t.dueDate ? dueBadge(t) : ''}${t.subtasks?.length ? `<span class="task-badge"><i class="ph ph-check-square-offset" style="font-size:11px"></i> ${t.subtasks.filter(s=>s.done).length}/${t.subtasks.length}</span>` : ''}
           </div>
@@ -1300,8 +1351,15 @@ document.getElementById('pwaInstallBtn')?.addEventListener('click', async () => 
 document.getElementById('closeSettingsBtn').addEventListener('click', () => closeModal('settingsModal'));
 
 document.getElementById('themeToggleBtn').addEventListener('click', () => {
-  settings.theme = settings.theme==='dark' ? 'light' : 'dark';
-  applyTheme(settings.theme); applyAccent(settings.accentPreset); saveSettings();
+  const order = ['auto', 'dark', 'light'];
+  setTheme(order[(order.indexOf(settings.theme) + 1) % order.length]);
+  showToast(`<i class="ph ${THEME_ICONS[settings.theme]}" style="font-size:13px"></i> ${THEME_LABELS[settings.theme]}`);
+});
+document.getElementById('themeChoice').addEventListener('click', e => {
+  const b = e.target.closest('[data-theme-choice]'); if (b) setTheme(b.dataset.themeChoice);
+});
+document.getElementById('trueBlackInput').addEventListener('change', e => {
+  settings.trueBlack = e.target.checked; saveSettings(); applyTheme(settings.theme);
 });
 
 // Duration controls
@@ -1339,8 +1397,11 @@ function renderSettingsPanel() {
   // Sync font slider
   document.getElementById('fontSizeSlider').value = settings.fontSize;
   document.getElementById('fontSizePreview').textContent = settings.fontSize + 'px';
-  // Accent presets
+  // Apparence : thème, noir pur, accents (dont Material You)
   renderAccentPresets();
+  document.getElementById('trueBlackInput').checked = !!settings.trueBlack;
+  document.getElementById('accentSystemHint').style.display = systemColors ? '' : 'none';
+  document.querySelectorAll('#themeChoice [data-theme-choice]').forEach(b => b.classList.toggle('active', b.dataset.themeChoice === settings.theme));
   // Annonces vocales + Google Agenda
   document.getElementById('voiceEnabledInput').checked = !!settings.voiceEnabled;
   document.getElementById('voiceTextFocusInput').value = settings.voiceTextFocus;
@@ -1511,8 +1572,8 @@ function agendaItemsFor(key) {
 function agendaItemHtml(it, compact = false) {
   const time = it.allDay ? '' : `<span class="ag-time">${it.start}${compact ? '' : ' – ' + it.end}</span>`;
   if (it.kind === 'task') {
-    return `<div class="ag-item ag-task ${it.priority} ${it.done ? 'done' : ''}" data-act="openTask" data-id="${escHtml(it.id)}">
-      <span class="ag-check ${it.done ? 'checked' : ''}" data-act="toggleTask" data-id="${escHtml(it.id)}">${it.done ? '<i class="ph-fill ph-check"></i>' : ''}</span>
+    return `<div class="ag-item ag-task ${it.priority} ${it.done ? 'done' : ''}" data-act="openTask" data-id="${escHtml(it.id)}" data-task-id="${escHtml(it.id)}">
+      <span class="ag-check ${it.done ? 'checked' : ''}" data-act="toggleTask" data-id="${escHtml(it.id)}" role="checkbox" aria-checked="${!!it.done}" aria-label="Terminer ${escHtml(it.title)}" tabindex="0">${it.done ? '<i class="ph-fill ph-check"></i>' : ''}</span>
       ${time}<span class="ag-title">${escHtml(it.title)}</span>${it.recurrence && !compact ? '<i class="ph ph-repeat ag-icon"></i>' : ''}
     </div>`;
   }
@@ -1529,6 +1590,7 @@ function agendaItemHtml(it, compact = false) {
 }
 
 function renderAgenda() {
+  renderToday();   // l'écran Aujourd'hui montre aussi les événements de l'agenda
   const body = document.getElementById('agendaBody');
   if (!body) return;
   if (!agendaState.date) agendaState.date = todayStr();
@@ -1548,7 +1610,7 @@ function renderAgenda() {
     if (overdue.length) {
       html += `<div class="ag-section overdue"><div class="section-title"><i class="ph ph-warning"></i> En retard (${overdue.length})</div>
         ${overdue.map(t => `<div class="ag-item ag-task ${t.priority}" data-act="openTask" data-id="${escHtml(t.id)}">
-          <span class="ag-check" data-act="toggleTask" data-id="${escHtml(t.id)}"></span>
+          <span class="ag-check" data-act="toggleTask" data-id="${escHtml(t.id)}" role="checkbox" aria-checked="false" aria-label="Terminer ${escHtml(t.title)}" tabindex="0"></span>
           <span class="ag-title">${escHtml(t.title)}</span><span class="ag-time">${fmtDayShort(t.dueDate)}</span>
           <button class="ag-mini-btn" title="Reporter à aujourd'hui" data-act="rescheduleToday" data-id="${escHtml(t.id)}"><i class="ph ph-arrow-bend-down-right"></i> Aujourd'hui</button>
         </div>`).join('')}</div>`;
@@ -1572,9 +1634,10 @@ function renderAgenda() {
           <span class="ag-dnum">${d.getDate()}</span>
           <button class="ag-mini-btn" title="Ajouter une tâche" data-act="newTaskOn" data-date="${key}"><i class="ph ph-plus"></i></button>
         </div>
-        <div class="ag-day-body">${items.length ? items.map(it => agendaItemHtml(it, true)).join('') : '<div class="ag-empty">—</div>'}</div>
+        <div class="ag-day-body" data-date="${key}">${items.length ? items.map(it => agendaItemHtml(it, true)).join('') : '<div class="ag-empty">—</div>'}</div>
       </div>`;
     }).join('')}</div>`;
+    initAgendaDrag();
     return;
   }
 
@@ -1616,6 +1679,35 @@ async function wPlanTask(id, date) {
   showToast(`<i class="ph ph-arrow-bend-down-right" style="font-size:13px"></i> Planifiée ${label}`);
 }
 
+// Glisser-déposer dans la vue semaine : une tâche (ou un élément de « À planifier »)
+// déposée sur un autre jour prend cette date. Appui long sur mobile pour ne pas gêner le défilement.
+let _agendaSortables = [];
+const reduceMotion = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+function initAgendaDrag() {
+  _agendaSortables.forEach(sb => { try { sb.destroy(); } catch (e) {} });
+  _agendaSortables = [];
+  if (!window.Sortable) return;
+  const common = {
+    draggable: '.ag-task', delay: 220, delayOnTouchOnly: true, animation: reduceMotion() ? 0 : 150,
+    ghostClass: 'ag-drag-ghost', chosenClass: 'ag-drag-chosen', filter: '.ag-check, .ag-mini-btn', preventOnFilter: false,
+  };
+  document.querySelectorAll('#agendaBody .ag-day-body').forEach(el => {
+    _agendaSortables.push(new Sortable(el, {
+      ...common, group: { name: 'agenda', pull: true, put: true }, sort: false,
+      onAdd: evt => dropOnDay(evt),
+    }));
+  });
+  const inbox = document.querySelector('#agendaBody .ag-inbox-list');
+  if (inbox) _agendaSortables.push(new Sortable(inbox, { ...common, group: { name: 'agenda', pull: true, put: false }, sort: false }));
+}
+function dropOnDay(evt) {
+  const id = evt.item.dataset.taskId, date = evt.to.dataset.date;
+  if (!id || !date) { renderAgenda(); return; }
+  const t = tasks.find(x => x.id === id);
+  if (!t || t.dueDate === date) { renderAgenda(); return; }
+  wPlanTask(id, date);
+}
+
 // Boîte « À planifier » : tâches sans date (dont celles reçues par partage ou Google Tasks)
 function agendaInboxHtml() {
   const undated = tasks.filter(t => !t.done && !t.dueDate);
@@ -1623,7 +1715,7 @@ function agendaInboxHtml() {
   const today = todayStr(), tomorrow = addDays(today, 1);
   return `<details class="ag-section ag-inbox" ${settings.agendaInboxOpen ? 'open' : ''} id="agendaInbox">
     <summary class="section-title"><i class="ph ph-tray"></i> À planifier <span class="ag-inbox-count">${undated.length}</span></summary>
-    <div class="ag-inbox-list">${undated.slice(0, 30).map(t => `<div class="ag-item ag-task ${t.priority}" data-act="openTask" data-id="${escHtml(t.id)}">
+    <div class="ag-inbox-list">${undated.slice(0, 30).map(t => `<div class="ag-item ag-task ${t.priority}" data-act="openTask" data-id="${escHtml(t.id)}" data-task-id="${escHtml(t.id)}">
       <span class="ag-title">${escHtml(t.title)}</span>
       <button class="ag-mini-btn" data-act="planOn" data-id="${escHtml(t.id)}" data-date="${today}">Aujourd'hui</button>
       <button class="ag-mini-btn" data-act="planOn" data-id="${escHtml(t.id)}" data-date="${tomorrow}">Demain</button>
@@ -2175,6 +2267,7 @@ let _driveAutoTimer = null;
 function markDataChanged(store) {
   if (store === 'backups') return;
   _dataDirty = true;
+  renderTodaySoon();
   if (store === 'tasks') scheduleRemindersSoon();
   if (settings.backup?.driveAuto) {
     clearTimeout(_driveAutoTimer);
@@ -2421,6 +2514,7 @@ function initBackups() {
 
 // ===================== RENDER ALL =====================
 function renderAll() {
+  renderToday();
   renderTasks();
   renderAgenda();
   renderNotes();
@@ -2925,6 +3019,85 @@ function initExternalInputs() {
   }
 }
 
+// ===================== AUJOURD'HUI =====================
+// Accueil : date, avancement, prochain rendez-vous, 3 priorités, retards, programme du jour.
+let _todayRaf = 0;
+function renderTodaySoon() { cancelAnimationFrame(_todayRaf); _todayRaf = requestAnimationFrame(renderToday); }
+function renderToday() {
+  const body = document.getElementById('todayBody');
+  if (!body) return;
+  const today = todayStr(), now = new Date();
+  const plan = todayPlan(tasks, today);
+  document.getElementById('todayGreet').textContent = greeting(now.getHours());
+  document.getElementById('todayDate').textContent = now.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+  const ratio = plan.total ? plan.done / plan.total : 0;
+  document.getElementById('todayRingFg').style.strokeDashoffset = String(119.4 * (1 - ratio));
+  document.getElementById('todayRingText').textContent = `${plan.done}/${plan.total}`;
+  document.getElementById('todayRing').setAttribute('aria-label', `${plan.done} tâche${plan.done > 1 ? 's' : ''} faite${plan.done > 1 ? 's' : ''} sur ${plan.total} aujourd'hui`);
+
+  const items = agendaItemsFor(today);
+  const nowHm = hhmmOf(now);
+  const next = items.find(it => !it.allDay && !it.done && (it.end || it.start) >= nowHm);
+  const focusToday = sessions.filter(x => x.type === 'focus' && x.date === today).length;
+  const pLabels = { high: 'Haute', med: 'Moyenne', low: 'Basse' };
+  const row = t => `<div class="today-task ${t.done ? 'done' : ''}">
+      <div class="task-check ${t.done ? 'checked' : ''}" id="chk-${escHtml(t.id)}" data-act="toggleTask" data-id="${escHtml(t.id)}" role="checkbox" aria-checked="${t.done}" aria-label="Terminer ${escHtml(t.title)}" tabindex="0">${t.done ? '<i class="ph-fill ph-check" style="font-size:11px"></i>' : ''}</div>
+      <div class="today-task-body" data-act="openTask" data-id="${escHtml(t.id)}">
+        <div class="today-task-title">${escHtml(t.title)}</div>
+        <div class="today-task-sub">${t.dueDate && t.dueDate < today ? `En retard · ${fmtDayShort(t.dueDate)}` : t.dueTime ? t.dueTime.replace(':', 'h') : 'Dans la journée'} · ${pLabels[t.priority]}</div>
+      </div>
+      <button class="today-btn icon" data-act="focusTask" data-id="${escHtml(t.id)}" aria-label="Lancer un focus sur ${escHtml(t.title)}"><i class="ph ph-timer"></i></button>
+    </div>`;
+
+  let html = '';
+  if (next) {
+    html += `<div class="today-card"><div class="section-title"><i class="ph ph-clock"></i> Ensuite</div>
+      <div class="today-next" ${next.kind === 'task' ? `data-act="openTask" data-id="${escHtml(next.id)}"` : ''}>
+        <div class="today-next-time">${next.start <= nowHm ? 'En cours' : next.start.replace(':', 'h')}</div>
+        <div><div class="today-next-title">${escHtml(next.title)}</div>
+        <div class="today-next-sub">${next.kind === 'event' ? (next.location ? escHtml(next.location) : 'Agenda') : 'Tâche'}${next.end ? ' · jusqu\'à ' + next.end.replace(':', 'h') : ''}</div></div>
+      </div></div>`;
+  }
+  html += `<div class="today-card"><div class="section-title"><i class="ph ph-star"></i> Priorités du jour</div>
+    ${plan.top.length ? plan.top.map(row).join('') : `<div class="today-empty">${plan.done ? 'Tout est fait pour aujourd\'hui. Bravo !' : 'Rien de prévu aujourd\'hui. Ajoute une tâche ou planifie celles en attente.'}</div>`}
+    <div class="today-actions">
+      ${plan.top[0] ? `<button class="today-btn primary" data-act="focusTask" data-id="${escHtml(plan.top[0].id)}"><i class="ph-fill ph-play"></i> Focus sur la 1re</button>` : ''}
+      <button class="today-btn" data-act="todayQuickAdd"><i class="ph ph-lightning"></i> Ajouter</button>
+      <button class="today-btn" data-act="goTab" data-tab="agenda"><i class="ph ph-calendar-blank"></i> Agenda</button>
+    </div></div>`;
+  // Les tâches en retard déjà listées dans les priorités ne sont pas répétées
+  const topIds = new Set(plan.top.map(t => t.id));
+  const lateRest = plan.overdue.filter(t => !topIds.has(t.id));
+  if (plan.overdue.length) {
+    html += `<div class="today-card"><div class="section-title" style="color:var(--high)"><i class="ph ph-warning"></i> En retard (${plan.overdue.length})<span class="spacer"></span>
+      <button class="today-btn" data-act="planAllToday"><i class="ph ph-arrow-bend-down-right"></i> Tout pour aujourd'hui</button></div>
+      ${lateRest.slice(0, 5).map(row).join('')}
+      ${lateRest.length > 5 ? `<div class="today-empty">+${lateRest.length - 5} autres dans l'agenda</div>` : ''}</div>`;
+  }
+  const timed = items.filter(it => !it.allDay);
+  if (timed.length) {
+    html += `<div class="today-card today-timeline"><div class="section-title"><i class="ph ph-list-bullets"></i> Au programme</div>${timed.map(it => agendaItemHtml(it)).join('')}</div>`;
+  }
+  html += `<div class="today-card"><div class="section-title"><i class="ph ph-timer"></i> Focus</div>
+    <div class="today-next"><div class="today-next-time">${focusToday}/${settings.pomoDailyGoal}</div>
+    <div class="today-next-sub">session${focusToday > 1 ? 's' : ''} de focus aujourd'hui${settings.streak ? ` · série de ${settings.streak} jour${settings.streak > 1 ? 's' : ''}` : ''}</div></div></div>`;
+  body.innerHTML = html;
+}
+async function planAllOverdueToday() {
+  const today = todayStr();
+  const late = tasks.filter(t => !t.done && t.dueDate && t.dueDate < today);
+  if (!late.length) return;
+  const before = late.map(t => [t, t.dueDate]);
+  late.forEach(t => { t.dueDate = today; });
+  await dbBulkPut('tasks', late);
+  renderTasks(); renderAgenda();
+  showUndoToast(`<i class="ph ph-arrow-bend-down-right" style="font-size:13px"></i> ${late.length} tâche${late.length > 1 ? 's' : ''} pour aujourd'hui`, async () => {
+    before.forEach(([t, d]) => { t.dueDate = d; });
+    await dbBulkPut('tasks', late);
+    renderTasks(); renderAgenda();
+  });
+}
+
 // ===================== SAISIE RAPIDE =====================
 // « Dentiste demain 9h30 #santé !haute tous les mois » → une tâche datée, classée, priorisée et répétée.
 function taskCategories() {
@@ -3144,7 +3317,7 @@ document.getElementById('remindersExactBtn').addEventListener('click', async () 
 // seul l'élément data-act le plus proche du clic agit (équivalent de l'ancien stopPropagation).
 const ACTIONS = {
   noop: () => {},
-  accent: d => selectAccentPreset(Number(d.i)),
+  accent: d => selectAccentPreset(d.i === 'system' ? 'system' : Number(d.i)),
   tagFilter: d => toggleTagFilter(d.tag),
   editSubToggle: d => wToggleEditSub(d.kind, Number(d.i)),
   editSubEdit: d => wEditSubInline(d.kind, Number(d.i)),
@@ -3159,6 +3332,9 @@ const ACTIONS = {
   rescheduleToday: d => wRescheduleToday(d.id),
   planOn: d => wPlanTask(d.id, d.date),
   focusTask: d => focusOnTask(d.id),
+  planAllToday: () => planAllOverdueToday(),
+  goTab: d => navigateTo(d.tab),
+  todayQuickAdd: () => { navigateTo('tasks'); document.getElementById('quickAddInput').focus(); },
   newTaskOn: d => openTaskModal(null, d.date),
   agendaDay: d => wAgendaGoDay(d.date),
   backupRestore: (d, e, el) => wRestoreBackup(d.id, el),
@@ -3169,6 +3345,13 @@ const ACTIONS = {
   clickId: d => document.getElementById(d.target)?.click(),
   closeModal: d => closeModal(d.modal),
 };
+// Clavier : Entrée ou Espace sur un élément data-act qui n'est pas un bouton (case à cocher, carte…)
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const el = e.target.closest?.('[data-act]');
+  if (!el || el !== e.target || ['BUTTON', 'A', 'INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) return;
+  e.preventDefault(); el.click();
+});
 document.addEventListener('click', e => {
   const el = e.target.closest?.('[data-act]');
   if (!el) return;
@@ -3179,6 +3362,8 @@ document.addEventListener('click', e => {
 
 async function initApp() {
   if (window.dayjs) { dayjs.extend(window.dayjs_plugin_relativeTime); dayjs.locale('fr'); }
+  // « Réduire les animations » du système : pas d'animations ni de confettis
+  if (reduceMotion()) { window.anime = undefined; window.confetti = undefined; }
   // Load & apply settings immediately (sync)
   loadSettings();
   applyFontSize(settings.fontSize);
@@ -3200,8 +3385,9 @@ async function initApp() {
   // Render everything
   renderAll();
 
-  // Navigate to last tab
-  navigateTo(settings.activeTab || 'tasks');
+  // Accueil : l'écran « Aujourd'hui »
+  navigateTo('today');
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') renderToday(); });
 
   // Restore sort chips
   document.querySelectorAll('#sortChips .chip').forEach(c => c.classList.toggle('active', c.dataset.sort === settings.currentSort));
@@ -3220,6 +3406,9 @@ async function initApp() {
 
   // Sauvegardes automatiques sur l'appareil
   initBackups();
+
+  // Couleurs du fond d'écran (Android 12+)
+  if (IS_NATIVE) loadSystemColors();
 
   // Saisie rapide et rappels Android
   initQuickAdd();

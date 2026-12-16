@@ -347,6 +347,60 @@
     return { dueDate: dateKey(d), dueTime: `${pad(d.getHours())}:${pad(d.getMinutes())}` };
   }
 
+
+  // ── Couleurs ─────────────────────────────────────────────────────────
+  // « #RRGGBB » → [teinte 0-360, saturation %, luminosité %]
+  function hexToHsl(hex) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '').trim());
+    if (!m) return null;
+    const n = parseInt(m[1], 16);
+    const r = (n >> 16 & 255) / 255, g = (n >> 8 & 255) / 255, b = (n & 255) / 255;
+    const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2;
+    let h = 0, sat = 0;
+    if (max !== min) {
+      const d = max - min;
+      sat = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+      h = max === r ? (g - b) / d + (g < b ? 6 : 0) : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+      h *= 60;
+    }
+    return [Math.round(h), Math.round(sat * 100), Math.round(l * 100)];
+  }
+  // Accent lisible tiré d'une couleur système : même teinte, saturation et luminosité ajustées au thème
+  function accentFromHex(hex, dark) {
+    const hsl = hexToHsl(hex);
+    if (!hsl) return null;
+    const [h, sat] = hsl;
+    return [h, Math.max(45, Math.min(90, sat)), dark ? 62 : 40];
+  }
+  // Thème réellement affiché : « auto » suit le système
+  function resolveTheme(theme, prefersDark) {
+    return theme === 'auto' ? (prefersDark ? 'dark' : 'light') : (theme === 'light' ? 'light' : 'dark');
+  }
+
+
+  // ── Écran « Aujourd'hui » ────────────────────────────────────────────
+  // Priorités du jour : tâches du jour ou en retard, non faites, triées par case de la matrice,
+  // priorité puis heure. Renvoie aussi l'avancement du jour.
+  const PRIO_RANK = { high: 0, med: 1, low: 2 };
+  const QUAD_RANK = { do: 0, plan: 1, delegate: 2, drop: 3 };
+  function todayPlan(tasks, today = todayStr()) {
+    const live = tasks.filter(t => !t.deletedAt);
+    const dueToday = live.filter(t => t.dueDate === today);
+    const overdue = live.filter(t => !t.done && t.dueDate && t.dueDate < today).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+    const candidates = [...dueToday.filter(t => !t.done), ...overdue];
+    const rank = t => [QUAD_RANK[t.quadrant || autoQuadrant(t, today)], PRIO_RANK[t.priority] ?? 1, t.dueTime || '99:99', t.dueDate || ''];
+    const cmp = (a, b) => { const x = rank(a), y = rank(b); for (let i = 0; i < x.length; i++) { if (x[i] < y[i]) return -1; if (x[i] > y[i]) return 1; } return 0; };
+    const top = [...candidates].sort(cmp).slice(0, 3);
+    const doneToday = live.filter(t => t.done && (t.completedAt === today)).length;
+    return {
+      top, overdue,
+      remaining: dueToday.filter(t => !t.done).length,
+      done: doneToday,
+      total: dueToday.filter(t => !t.done).length + doneToday
+    };
+  }
+  function greeting(hour) { return hour < 5 ? 'Bonne nuit' : hour < 12 ? 'Bonjour' : hour < 18 ? 'Bon après-midi' : 'Bonsoir'; }
+
   // ── Markdown sûr ─────────────────────────────────────────────────────
   // Le HTML produit par marked est nettoyé par DOMPurify : une note importée ou restaurée
   // ne peut plus exécuter de script. Sans DOMPurify, on affiche le texte brut (jamais de HTML non nettoyé).
@@ -362,6 +416,7 @@
     normalizeChecklist, normalizeTask, normalizeNote, normalizeSession,
     isNewer, mergeById, isExpiredTombstone,
     validateImportData, autoQuadrant, nextOccurrenceDate, safeMarkdown, parseQuickAdd,
-    notifId, dueMs, planReminders, morningSummary, snoozeTarget
+    notifId, dueMs, planReminders, morningSummary, snoozeTarget,
+    hexToHsl, accentFromHex, resolveTheme, todayPlan, greeting
   };
 });

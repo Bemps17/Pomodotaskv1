@@ -10,6 +10,8 @@ function watchErrors(page) {
 async function openApp(page) {
   await page.goto('/');
   await page.waitForFunction(() => window.ZenithCore && document.querySelector('#taskList'));
+  // L'app s'ouvre sur « Aujourd'hui » depuis la v3.7 : ces tests partent de l'onglet Tâches
+  await page.locator('.nav-item[data-tab="tasks"]').click();
 }
 const readTasks = page => page.evaluate(() => new Promise(resolve => {
   const req = indexedDB.open('zenith_v3');

@@ -4,7 +4,7 @@
 //          → les fetch qui échouent reçoivent un vrai 503, pas un 200 trompeur
 // =====================================================================
 
-const CACHE_NAME  = 'zenith-3.6.0';  // ← suit la version de l'app (scripts/bump-version.mjs) → force le rechargement à chaque release
+const CACHE_NAME  = 'zenith-3.7.0';  // ← suit la version de l'app (scripts/bump-version.mjs) → force le rechargement à chaque release
 const SOUND_CACHE = 'zenith-sounds-v1';
 
 // App shell + bibliothèques locales (vendor/) : tout est précaché, l'app
