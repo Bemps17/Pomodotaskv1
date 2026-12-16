@@ -1,14 +1,16 @@
 {
   "name": "zenith",
-  "version": "3.4.0",
+  "version": "3.5.0",
   "private": true,
   "engines": {
     "node": ">=24"
   },
   "description": "Zenith — organiseur de vie (PWA + app Android Capacitor) : agenda, tâches, Pomodoro, notes et statistiques",
   "scripts": {
-    "start": "npx --yes serve .",
-    "check": "node --check app.js && node --check sounds.js && node --check sw.js && node scripts/bump-version.mjs --check && node scripts/check-offline.mjs",
+    "start": "node scripts/serve.mjs",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "check": "node --check core.js && node --check app.js && node --check sounds.js && node --check sw.js && node scripts/bump-version.mjs --check && node scripts/check-offline.mjs",
     "version": "node scripts/bump-version.mjs",
     "build:web": "node scripts/build-web.mjs",
     "android:sync": "npm run build:web && cap sync android",
@@ -28,14 +30,18 @@
     "@fontsource-variable/dm-sans": "5.3.1",
     "@fontsource/syne": "5.3.1",
     "@phosphor-icons/web": "2.1.1",
+    "@playwright/test": "1.63.0",
     "animejs": "3.2.1",
     "canvas-confetti": "1.9.2",
     "chart.js": "4.4.0",
     "dayjs": "1.11.10",
+    "dompurify": "3.5.1",
     "fuse.js": "7.0.0",
     "idb": "8.0.4",
+    "jsdom": "31.3.0",
     "marked": "9.1.6",
-    "sortablejs": "1.15.0"
+    "sortablejs": "1.15.0",
+    "vitest": "5.1.2"
   },
   "license": "MIT"
 }

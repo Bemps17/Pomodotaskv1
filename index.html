@@ -28,6 +28,7 @@
 <script src="/vendor/idb.umd.js"></script>
 <script src="/vendor/sortable.min.js" defer></script>
 <script src="/vendor/marked.min.js" defer></script>
+<script src="/vendor/purify.min.js" defer></script>
 <script src="/vendor/chart.umd.min.js" defer></script>
 <script src="/vendor/dayjs.min.js"></script>
 <script src="/vendor/dayjs-locale-fr.js"></script>
@@ -36,17 +37,6 @@
 <script src="/vendor/anime.min.js"></script>
 <script src="/vendor/confetti.browser.js"></script>
 
-<!-- Service Worker -->
-<script>
-// Pas de Service Worker dans l'app Android : les fichiers sont déjà embarqués dans l'APK.
-if ("serviceWorker" in navigator && !(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform())) {
-  window.addEventListener("load", () => {
-    navigator.serviceWorker.register("/sw.js")
-      .then(r => console.log("[SW] Registered:", r.scope))
-      .catch(e => console.warn("[SW] Failed:", e));
-  });
-}
-</script>
 </head>
 <body>
 <div id="app">
@@ -244,8 +234,8 @@ if ("serviceWorker" in navigator && !(window.Capacitor && window.Capacitor.isNat
     <div class="immersive-time" id="immersiveTime">25:00</div>
     <div class="immersive-task" id="immersiveTask"></div>
     <div class="immersive-controls">
-      <button class="pomo-sec-btn" onclick="document.getElementById('pomoResetBtn').click()"><i class="ph ph-arrow-counter-clockwise"></i></button>
-      <button class="pomo-main-btn" onclick="document.getElementById('pomoPlayBtn').click()"><i class="ph-fill ph-play" id="immersivePlayIcon" style="font-size:26px"></i></button>
+      <button class="pomo-sec-btn" data-act="clickId" data-target="pomoResetBtn"><i class="ph ph-arrow-counter-clockwise"></i></button>
+      <button class="pomo-main-btn" data-act="clickId" data-target="pomoPlayBtn"><i class="ph-fill ph-play" id="immersivePlayIcon" style="font-size:26px"></i></button>
     </div>
   </div>
 </div>
@@ -256,7 +246,7 @@ if ("serviceWorker" in navigator && !(window.Capacitor && window.Capacitor.isNat
     <div class="sheet-handle"></div>
     <div class="sheet-header">
       <span class="sheet-title" id="taskModalTitle"><i class="ph ph-sparkle"></i> Nouvelle tâche</span>
-      <button class="sheet-close-btn" onclick="closeModal('taskModal')" aria-label="Fermer"><i class="ph ph-x"></i></button>
+      <button class="sheet-close-btn" data-act="closeModal" data-modal="taskModal" aria-label="Fermer"><i class="ph ph-x"></i></button>
     </div>
     <div class="sheet-body">
       <input type="hidden" id="taskEditId">
@@ -348,7 +338,7 @@ if ("serviceWorker" in navigator && !(window.Capacitor && window.Capacitor.isNat
     <div class="sheet-handle"></div>
     <div class="sheet-header">
       <span class="sheet-title" id="noteModalTitle"><i class="ph ph-sparkle"></i> Nouvelle note</span>
-      <button class="sheet-close-btn" onclick="closeModal('noteModal')" aria-label="Fermer"><i class="ph ph-x"></i></button>
+      <button class="sheet-close-btn" data-act="closeModal" data-modal="noteModal" aria-label="Fermer"><i class="ph ph-x"></i></button>
     </div>
     <div class="sheet-body">
       <input type="hidden" id="noteEditId">
@@ -635,7 +625,7 @@ if ("serviceWorker" in navigator && !(window.Capacitor && window.Capacitor.isNat
     <div class="sheet-handle"></div>
     <div class="sheet-header">
       <span class="sheet-title"><i class="ph ph-download-simple"></i> Importer une sauvegarde</span>
-      <button class="sheet-close-btn" onclick="closeModal('importModal')" aria-label="Fermer"><i class="ph ph-x"></i></button>
+      <button class="sheet-close-btn" data-act="closeModal" data-modal="importModal" aria-label="Fermer"><i class="ph ph-x"></i></button>
     </div>
     <div class="sheet-body">
       <div class="import-summary" id="importSummary"></div>
@@ -688,6 +678,7 @@ if ("serviceWorker" in navigator && !(window.Capacitor && window.Capacitor.isNat
 <!-- ==================== SCRIPT ==================== -->
 <!-- App JS -->
 <script src="/sounds.js" defer></script>
+<script src="/core.js" defer></script>
 <script src="/app.js" defer></script>
 </body>
 </html>
