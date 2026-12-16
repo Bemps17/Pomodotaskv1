@@ -14,6 +14,38 @@ Le tag `vX.Y.Z` et la release GitHub sont créés automatiquement.
 
 ## [Non publié]
 
+## [3.3.0] - 2026-12-16
+
+### Ajouté
+- **Matrice d'Eisenhower** : bouton grille dans l'onglet Tâches. Les tâches sont rangées en 4 cases
+  (Faire maintenant, Planifier, Déléguer, Plus tard) ; on les glisse d'une case à l'autre.
+  Sans choix manuel, le classement est automatique (priorité haute = important, échéance d'ici demain = urgent).
+  Le choix se fait aussi dans la fiche de la tâche.
+- **Notes ⇄ tâches** : une note devient une tâche en un appui (bouton sur la carte ou dans la fiche), et une tâche
+  redevient une note (« Transformer en note »). Le texte, la checklist et les tags suivent ; échéance, priorité,
+  couleur et épingle sont gardées pour un retour en arrière. Annulable depuis le message qui s'affiche.
+- **Checklist visible sur les cartes**, façon Trello : les sous-tâches s'affichent directement sur la carte de la
+  tâche et de la note, et se cochent sans ouvrir la fiche. Les notes ont maintenant leur propre checklist.
+- **Modifier une sous-tâche** : appui long sur son texte (sur la carte ou dans la fiche), double-clic ou clic droit
+  sur ordinateur. Champ vide = sous-tâche supprimée. Un appui sur le titre d'une tâche ouvre sa fiche.
+- **Sons** (Paramètres) : interrupteur général, alarme de fin de session Pomodoro au choix (cloche, carillon, bips,
+  gong, douce, oiseaux, aucun) avec volume et écoute, petit son quand on coche une tâche, volume des annonces
+  vocales. Le volume de l'ambiance est mémorisé.
+- **Sauvegardes** (Paramètres) : sauvegarde automatique quotidienne sur l'appareil (5 à 30 conservées), sauvegarde
+  manuelle, restauration en deux appuis, téléchargement d'une sauvegarde, envoi automatique sur Google Drive après
+  les modifications (option). Une sauvegarde est faite avant chaque import ou restauration.
+- Import d'un fichier : choix entre **fusionner** (ajoute ce qui manque) et **remplacer**, avec restauration
+  optionnelle des réglages. L'export inclut maintenant les réglages et la série.
+
+### Modifié
+- Glisser une tâche dans « Faire maintenant » ou « Planifier » la passe en priorité haute (et l'inverse).
+- Base de données locale en version 2 (ajout des sauvegardes) : les données existantes sont reprises telles quelles.
+
+### Corrigé
+- Import « remplacer » et restauration Drive : les anciennes tâches absentes du fichier réapparaissaient au
+  rechargement.
+- Export depuis l'app Android : le fichier passe par le menu de partage (le téléchargement ne faisait rien).
+
 ## [3.2.0] - 2026-12-16
 
 ### Ajouté
@@ -58,7 +90,8 @@ Première version publiée de Zenith (reprise de Pomotaskv1, réorganisée en pl
 - Import / export JSON avec validation, sauvegarde et restauration sur Google Drive.
 - PWA installable et utilisable hors ligne (Service Worker).
 
-[Non publié]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.2.0...HEAD
+[Non publié]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.3.0...HEAD
+[3.3.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.2.0...v3.3.0
 [3.2.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.1.0...v3.2.0
 [3.1.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/Bemps17/Pomodotaskv1/releases/tag/v3.0.0

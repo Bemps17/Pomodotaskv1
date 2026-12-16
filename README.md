@@ -5,12 +5,15 @@ Application de productivité offline-first : gestion de tâches, timer Pomodoro,
 ## ✨ Fonctionnalités
 
 - **Agenda** — vues Jour / Semaine / Mois, tâches en retard avec report en un clic
-- **Tâches** — échéance (date, heure, durée), répétition (quotidienne, lun → ven, hebdo, mensuelle), priorités, catégories, tags, sous-tâches, drag & drop manuel
+- **Tâches** — échéance (date, heure, durée), répétition (quotidienne, lun → ven, hebdo, mensuelle), priorités, catégories, tags, sous-tâches visibles sur la carte (appui long pour modifier), drag & drop manuel
+- **Matrice d'Eisenhower** — urgent × important, classement automatique ou par glisser-déposer
+- **Notes ⇄ tâches** — une note devient une tâche en un appui, et inversement
 - **Google Agenda** — affichage des événements de l'agenda principal, envoi des tâches datées comme événements
 - **Pomodoro** — durées configurables, historique de sessions, ambiances sonores
-- **Notes** — éditeur Markdown avec prévisualisation, couleurs, épingle
+- **Notes** — éditeur Markdown avec prévisualisation, checklist visible sur la carte, couleurs, épingle
 - **Stats** — graphiques de productivité, streak, répartition par catégorie
-- **Annonces vocales** — fin de focus / de pause annoncée à voix haute (textes personnalisables)
+- **Sons** — alarme de fin de session au choix, son de tâche cochée, volumes ; annonces vocales personnalisables
+- **Sauvegardes** — automatiques sur l'appareil, export / import (fusionner ou remplacer), envoi auto sur Google Drive
 - **Ambiance sonore** — 8 sons synthétisés (offline) + qualité HD via Freesound (online)
 - **Cloud Sync** — sauvegarde JSON sur Google Drive (optionnel)
 - **PWA** — installable, 100% offline grâce au Service Worker
