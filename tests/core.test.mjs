@@ -1,10 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { createRequire } from 'node:module';
 import { marked } from 'marked';
 import createDOMPurify from 'dompurify';
 import { JSDOM } from 'jsdom';
 
-const core = createRequire(import.meta.url)('../core.js');
+import * as core from '../src/core';
 const {
   addDays, dateKey, toStamp, normalizeTask, normalizeNote, normalizeSession,
   mergeById, isExpiredTombstone, validateImportData, autoQuadrant, nextOccurrenceDate, safeMarkdown

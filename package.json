@@ -1,22 +1,24 @@
 {
   "name": "zenith",
-  "version": "3.7.0",
+  "version": "4.0.0",
   "private": true,
   "engines": {
     "node": ">=24"
   },
   "description": "Zenith — organiseur de vie (PWA + app Android Capacitor) : agenda, tâches, Pomodoro, notes et statistiques",
   "scripts": {
-    "start": "node scripts/serve.mjs",
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "npm run build && node scripts/serve.mjs",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "check": "node --check core.js && node --check app.js && node --check sounds.js && node --check sw.js && node scripts/bump-version.mjs --check && node scripts/check-offline.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "eslint .",
+    "check": "npm run typecheck && npm run lint && node scripts/bump-version.mjs --check && node scripts/check-offline.mjs",
     "version": "node scripts/bump-version.mjs",
-    "build:web": "node scripts/build-web.mjs",
-    "android:sync": "npm run build:web && cap sync android",
+    "android:sync": "npm run build && cap sync android",
     "android:open": "cap open android",
-    "android:apk": "npm run android:sync && cd android && ./gradlew assembleDebug",
-    "vendor": "node scripts/vendor-libs.mjs"
+    "android:apk": "npm run android:sync && cd android && ./gradlew assembleDebug"
   },
   "dependencies": {
     "@capacitor/android": "^9.2.0",
@@ -28,6 +30,7 @@
   },
   "devDependencies": {
     "@capacitor/cli": "^9.2.0",
+    "@eslint/js": "10.0.1",
     "@fontsource-variable/dm-sans": "5.3.1",
     "@fontsource/syne": "5.3.1",
     "@phosphor-icons/web": "2.1.1",
@@ -37,12 +40,23 @@
     "chart.js": "4.4.0",
     "dayjs": "1.11.10",
     "dompurify": "3.5.1",
+    "eslint": "10.17.0",
     "fuse.js": "7.0.0",
+    "globals": "17.15.0",
     "idb": "8.0.4",
     "jsdom": "31.3.0",
     "marked": "9.1.6",
     "sortablejs": "1.15.0",
-    "vitest": "5.1.2"
+    "typescript": "7.0.2",
+    "vite": "8.4.4",
+    "vite-plugin-pwa": "2.0.0",
+    "vitest": "5.1.2",
+    "workbox-build": "7.4.1",
+    "workbox-core": "7.4.1",
+    "workbox-precaching": "7.4.1",
+    "workbox-routing": "7.4.1",
+    "workbox-strategies": "7.4.1",
+    "workbox-window": "7.4.1"
   },
   "license": "MIT"
 }

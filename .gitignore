@@ -3,6 +3,7 @@
 node_modules/
 *.log
 www/
+dist/
 android/app/build/
 android/build/
 android/.gradle/

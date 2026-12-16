@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { createRequire } from 'node:module';
 
-const { planReminders, morningSummary, notifId, snoozeTarget, dueMs } = createRequire(import.meta.url)('../core.js');
+import { planReminders, morningSummary, notifId, snoozeTarget, dueMs } from '../src/core';
 const at = (d, h, m = 0) => { const x = new Date(d + 'T00:00:00'); x.setHours(h, m); return x.getTime(); };
 const now = at('2026-12-16', 10);
 const T = (id, dueDate, dueTime, extra = {}) => ({ id, title: 'T' + id, dueDate, dueTime, done: false, ...extra });

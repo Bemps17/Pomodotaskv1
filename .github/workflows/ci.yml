@@ -14,10 +14,10 @@ jobs:
         with:
           node-version: 24
       - run: npm ci
-      - name: Syntaxe JS, cohérence de la version, aucun CDN
+      - name: Types (tsc), ESLint, cohérence de la version, aucun CDN
         run: npm run check
-      - name: vendor/ à jour avec package.json
-        run: npm run vendor -- --check
+      - name: Build (Vite + service worker Workbox)
+        run: npm run build
       - name: Tests unitaires (Vitest)
         run: npm test
       - name: Navigateur pour les tests de bout en bout
