@@ -1,21 +1,35 @@
-(function() {
-'use strict';
+// =====================================================================
+// Zenith — application (interface, données, synchro). Module ES chargé par src/main.js.
+// Le cœur sans interface est dans core.ts, les sons dans sounds.js.
+// =====================================================================
+import * as idb from 'idb';
+import Sortable from 'sortablejs';
+import Fuse from 'fuse.js';
+import dayjs from 'dayjs';
+import 'dayjs/locale/fr';
+import relativeTime from 'dayjs/plugin/relativeTime';
+import animeLib from 'animejs/lib/anime.es.js';
+import confettiLib from 'canvas-confetti';
+import {
+  uid, dateKey, todayStr, parseKey, addDays, nowIso, escHtml,
+  normalizeChecklist, normalizeTask, normalizeNote, normalizeSession,
+  isExpiredTombstone, validateImportData, autoQuadrant, nextOccurrenceDate, safeMarkdown,
+  parseQuickAdd, planReminders, morningSummary, snoozeTarget, accentFromHex, resolveTheme, todayPlan, greeting
+} from './core';
+import { SoundBank } from './sounds.js';
+import { APP_VERSION, IS_NATIVE, NativePlugins, PHONE_CAL } from './platform/native.js';
+import { registerPwa } from './platform/pwa.js';
+import { showToast, showUndoToast } from './ui/toast.js';
 
-// Service worker (PWA seulement : dans l'app Android, les fichiers sont déjà embarqués dans l'APK).
-// Enregistré ici plutôt que dans un <script> en ligne, interdit par la CSP.
-if ('serviceWorker' in navigator && !window.Capacitor?.isNativePlatform?.()) {
-  const registerSW = () => navigator.serviceWorker.register('/sw.js')
-    .then(r => console.log('[SW] Registered:', r.scope))
-    .catch(e => console.warn('[SW] Failed:', e));
-  if (document.readyState === 'complete') registerSW(); else window.addEventListener('load', registerSW);
-}
+// Animations et confettis : désactivés (undefined) si le système demande moins d'animations
+let anime = animeLib;
+let confetti = confettiLib;
+
 
 // FIX 1 — Sortable instance unique (évite accumulation sur renderTasks)
 let _sortableInstance = null;
 
 // ===================== CONSTANTS =====================
-// Version de l'app : à changer uniquement via `npm run version -- X.Y.Z` (voir scripts/bump-version.mjs)
-const APP_VERSION = '3.7.0';
 const DB_NAME = 'zenith_v3';
 const DB_VERSION = 3; // voir DB_MIGRATIONS (3 = updatedAt/deletedAt, 3.5.0)
 const LS_SETTINGS = 'zenith_v3_settings';
@@ -30,19 +44,8 @@ const QUADRANTS = {
 };
 const QUADRANT_KEYS = Object.keys(QUADRANTS);
 
-// Fonctions sans interface (core.js), testées par tests/core.test.mjs
-const {
-  uid, dateKey, todayStr, parseKey, addDays, nowIso, escHtml,
-  normalizeChecklist, normalizeTask, normalizeNote, normalizeSession,
-  isExpiredTombstone, validateImportData, autoQuadrant, nextOccurrenceDate, safeMarkdown,
-  parseQuickAdd, planReminders, morningSummary, snoozeTarget, accentFromHex, resolveTheme, todayPlan, greeting
-} = window.ZenithCore;
+// (imports en tête de fichier)
 
-// App Android (Capacitor) : les plugins natifs sont exposés par window.Capacitor.Plugins.
-const IS_NATIVE = !!window.Capacitor?.isNativePlatform?.();
-const NativePlugins = window.Capacitor?.Plugins || {};
-// Sur Android, l'onglet Agenda lit l'agenda du téléphone (qui inclut les agendas Google synchronisés).
-const PHONE_CAL = IS_NATIVE && !!NativePlugins.CapacitorCalendar;
 
 const ACCENT_PRESETS = [
   { dark: [26,100,50],  light: [262,84,50] },  // Orange / Violet
@@ -118,14 +121,13 @@ const expandedCards = new Set(); // cartes dont toute la checklist est dépliée
 let editTaskTags = [];
 let editNoteTags = [];
 let selectedNoteColor = 'default';
-let undoToastTimer = null;
 
 // ===================== UTILS =====================
 function debounce(fn, ms) {
   let t;
   return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
 }
-function relDate(d) { return window.dayjs ? dayjs(d).fromNow() : d; }
+function relDate(d) { return dayjs(d).fromNow(); }
 
 // ===================== SETTINGS (localStorage) =====================
 function loadSettings() {
@@ -219,7 +221,7 @@ function renderAccentPresets() {
   container.innerHTML = (systemColors ? dot('system', 'Couleurs du téléphone (Material You)', accentHsl('system', isDark), 'system') : '')
     + ACCENT_PRESETS.map((p, i) => dot(i, names[i] || `Couleur ${i + 1}`, isDark ? p.dark : p.light)).join('');
 }
-window.selectAccentPreset = (i) => {
+const selectAccentPreset = (i) => {
   settings.accentPreset = i;
   applyAccent(i);
   renderAccentPresets();
@@ -248,7 +250,6 @@ const DB_MIGRATIONS = {
 };
 
 async function openDatabase() {
-  if (!window.idb) { console.warn('idb not loaded, using memory'); return; }
   try {
     db = await idb.openDB(DB_NAME, DB_VERSION, {
       async upgrade(db, oldVersion, newVersion, tx) {
@@ -347,40 +348,8 @@ async function purgeTombstones(all) {
   }
 }
 
-// ===================== TOAST =====================
-function showToast(msg, dur = 2400) {
-  clearUndoToast();
-  document.getElementById('toastMsg').innerHTML = msg;
-  const toast = document.getElementById('toast');
-  // Remove undo button if any
-  const existing = toast.querySelector('.toast-undo');
-  if (existing) existing.remove();
-  toast.classList.add('show');
-  undoToastTimer = setTimeout(() => toast.classList.remove('show'), dur);
-}
-
-function showUndoToast(msg, undoFn) {
-  clearUndoToast();
-  document.getElementById('toastMsg').innerHTML = msg;
-  const toast = document.getElementById('toast');
-  const existing = toast.querySelector('.toast-undo');
-  if (existing) existing.remove();
-  const btn = document.createElement('button');
-  btn.className = 'toast-undo';
-  btn.textContent = 'Annuler ↩';
-  btn.addEventListener('click', () => { undoFn(); toast.classList.remove('show'); });
-  toast.appendChild(btn);
-  toast.classList.add('show');
-  undoToastTimer = setTimeout(() => toast.classList.remove('show'), 5000);
-}
-
-function clearUndoToast() {
-  if (undoToastTimer) { clearTimeout(undoToastTimer); undoToastTimer = null; }
-}
-
 // ===================== FUSE.JS =====================
 function buildFuseIndexes() {
-  if (!window.Fuse) return;
   fuseTasksInstance = new Fuse(tasks, {
     keys: ['title', 'notes', 'category', 'tags'],
     threshold: 0.35, includeMatches: true, minMatchCharLength: 2
@@ -397,7 +366,7 @@ function navigateTo(tab) {
   if (!panel) return;
   panel.classList.add('active');
   document.querySelector(`.nav-item[data-tab="${tab}"]`)?.classList.add('active');
-  if (window.anime) anime({ targets: panel, opacity:[0,1], translateY:[10,0], duration:280, easing:'easeOutCubic' });
+  if (anime) anime({ targets: panel, opacity:[0,1], translateY:[10,0], duration:280, easing:'easeOutCubic' });
   const fab = document.getElementById('fabBtn');
   const showFab = ['today','tasks','notes','agenda'].includes(tab);
   fab.style.opacity = showFab ? '1' : '0';
@@ -418,7 +387,7 @@ document.querySelectorAll('.nav-item').forEach(btn => btn.addEventListener('clic
 // et le focus revient sur le bouton qui l'a ouverte.
 const modalOpeners = {};
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-window.closeModal = function(id) {
+const closeModal = function(id) {
   document.getElementById(id).classList.remove('open');
   if (!document.querySelector('.modal-overlay.open')) document.body.style.overflow = '';
   const opener = modalOpeners[id]; delete modalOpeners[id];
@@ -491,7 +460,7 @@ function updateDrawerTagFilters() {
     `<span class="chip ${settings.filterTags.includes(tag) ? 'active' : ''}" data-tag="${escHtml(tag)}" data-act="tagFilter">#${escHtml(tag)}</span>`
   ).join('');
 }
-window.toggleTagFilter = (tag) => {
+const toggleTagFilter = (tag) => {
   const idx = settings.filterTags.indexOf(tag);
   if (idx === -1) settings.filterTags.push(tag);
   else settings.filterTags.splice(idx, 1);
@@ -501,7 +470,7 @@ window.toggleTagFilter = (tag) => {
 
 // ===================== FAB =====================
 document.getElementById('fabBtn').addEventListener('click', () => {
-  if (window.anime) anime({ targets:'#fabBtn', rotate:[0,90,0], duration:350, easing:'easeOutBack' });
+  if (anime) anime({ targets:'#fabBtn', rotate:[0,90,0], duration:350, easing:'easeOutBack' });
   if (settings.activeTab === 'today') openTaskModal(null, todayStr());
   else if (settings.activeTab === 'tasks') openTaskModal();
   else if (settings.activeTab === 'agenda') openTaskModal(null, agendaState.date);
@@ -597,7 +566,7 @@ document.querySelectorAll('.priority-btn').forEach(btn => {
     document.querySelectorAll('.priority-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     renderQuadrantPicker();
-    if (window.anime) anime({ targets: btn, scale:[1.08,1], duration:200, easing:'easeOutBack' });
+    if (anime) anime({ targets: btn, scale:[1.08,1], duration:200, easing:'easeOutBack' });
   });
 });
 
@@ -618,9 +587,9 @@ function renderChecklistEditor(kind) {
     </div>`).join('');
 }
 function renderSubtasksEditor() { renderChecklistEditor('task'); }
-window.wToggleEditSub = (kind, i) => { const l = CHECKLIST_EDITORS[kind].list(); l[i].done = !l[i].done; renderChecklistEditor(kind); };
-window.wRemoveEditSub = (kind, i) => { CHECKLIST_EDITORS[kind].list().splice(i,1); renderChecklistEditor(kind); };
-window.wEditSubInline = (kind, i) => {
+const wToggleEditSub = (kind, i) => { const l = CHECKLIST_EDITORS[kind].list(); l[i].done = !l[i].done; renderChecklistEditor(kind); };
+const wRemoveEditSub = (kind, i) => { CHECKLIST_EDITORS[kind].list().splice(i,1); renderChecklistEditor(kind); };
+const wEditSubInline = (kind, i) => {
   const el = document.querySelector(`#${CHECKLIST_EDITORS[kind].el} [data-longpress="edit:${kind}:${i}"]`);
   if (el) handleLongPress(el);
 };
@@ -771,7 +740,7 @@ async function saveChecklistOwner(kind, o) {
   await dbPut(o.store, o.item);
   if (kind === 'task') { renderTasks(); buildFuseIndexes(); } else renderNotes();
 }
-window.wToggleCardSub = async (kind, ownerId, subId, event) => {
+const wToggleCardSub = async (kind, ownerId, subId, event) => {
   event?.stopPropagation();
   const o = checklistOwner(kind, ownerId); if (!o) return;
   const st = o.list.find(s => s.id === subId); if (!st) return;
@@ -779,7 +748,7 @@ window.wToggleCardSub = async (kind, ownerId, subId, event) => {
   if (st.done) SoundBank.playUi('tick');
   await saveChecklistOwner(kind, o);
 };
-window.wToggleCardExpand = key => {
+const wToggleCardExpand = key => {
   if (expandedCards.has(key)) expandedCards.delete(key); else expandedCards.add(key);
   if (key.startsWith('task:')) renderTasks(); else renderNotes();
 };
@@ -830,8 +799,8 @@ function renderTasks() {
       </div>
     </div>`;
   }).join('');
-  if (window.anime) anime({ targets:'#taskList .task-item', opacity:[0,1], translateY:[10,0], delay:anime.stagger(30), duration:280, easing:'easeOutCubic' });
-  if (settings.currentSort === 'manual' && window.Sortable) {
+  if (anime) anime({ targets:'#taskList .task-item', opacity:[0,1], translateY:[10,0], delay:anime.stagger(30), duration:280, easing:'easeOutCubic' });
+  if (settings.currentSort === 'manual' && Sortable) {
     // FIX 1 — Détruire l'instance précédente avant d'en créer une nouvelle
     if (_sortableInstance) {
       try { _sortableInstance.destroy(); } catch(e) {}
@@ -888,7 +857,6 @@ function renderMatrix(filtered) {
   }).join('') + `<div class="quad-foot"><i class="ph ph-info"></i> Glisse une tâche d'une case à l'autre pour la reclasser. Auto : priorité haute = important, échéance d'ici demain = urgent.${doneCount ? ` ${doneCount} tâche${doneCount>1?'s':''} terminée${doneCount>1?'s':''} masquée${doneCount>1?'s':''}.` : ''}</div>`;
   _matrixSortables.forEach(sb => { try { sb.destroy(); } catch(e) {} });
   _matrixSortables = [];
-  if (!window.Sortable) return;
   matrix.querySelectorAll('.quad-list').forEach(el => {
     _matrixSortables.push(new Sortable(el, {
       group: 'eisenhower', animation: 180, draggable: '.quad-item',
@@ -912,20 +880,20 @@ function renderMatrix(filtered) {
 document.getElementById('tasksViewList').addEventListener('click', () => { settings.tasksView = 'list'; saveSettings(); renderTasks(); });
 document.getElementById('tasksViewMatrix').addEventListener('click', () => { settings.tasksView = 'matrix'; saveSettings(); renderTasks(); });
 
-window.wGetTask = id => tasks.find(t => t.id === id);
+const wGetTask = id => tasks.find(t => t.id === id);
 window.openTaskModal = openTaskModal;
 
-window.wToggleTask = async (id, event) => {
+const wToggleTask = async (id, event) => {
   const task = tasks.find(t => t.id === id);
   if (!task) return;
   task.done = !task.done;
   task.completedAt = task.done ? todayStr() : null;
   const chkEl = document.getElementById('chk-' + id);
-  if (chkEl && window.anime) anime({ targets: chkEl, scale:[1,1.45,1], duration:380, easing:'easeOutBack' });
+  if (chkEl && anime) anime({ targets: chkEl, scale:[1,1.45,1], duration:380, easing:'easeOutBack' });
   if (task.done) {
     settings.completionDates.push(todayStr());
     updateStreak(); saveSettings();
-    if (window.confetti) {
+    if (confetti) {
       const rect = event?.target?.getBoundingClientRect();
       const origin = rect ? { x:(rect.left+rect.width/2)/window.innerWidth, y:(rect.top+rect.height/2)/window.innerHeight } : {x:.5,y:.7};
       const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
@@ -1070,7 +1038,7 @@ async function onPomoComplete() {
   if (pomo.mode === 'focus') pomo.sessionCount++;
   updateSessionDots(); renderPomoHistory();
   SoundBank.announce(pomo.mode === 'focus' ? settings.voiceTextFocus : settings.voiceTextBreak);
-  if (pomo.mode === 'focus' && window.confetti) confetti({ particleCount:40, spread:50, origin:{x:.5,y:.4}, ticks:150 });
+  if (pomo.mode === 'focus' && confetti) confetti({ particleCount:40, spread:50, origin:{x:.5,y:.4}, ticks:150 });
   showToast(pomo.mode==='focus' ? '<i class="ph ph-star" style="font-size:13px"></i> Session terminée !' : '<i class="ph ph-coffee" style="font-size:13px"></i> Pause terminée !');
   if (pomo.mode === 'focus') { if (pomo.sessionCount%4===0) pomoSetMode('long'); else pomoSetMode('short'); }
   else pomoSetMode('focus');
@@ -1084,7 +1052,7 @@ function updatePomoDisplay() {
   document.getElementById('immersiveTime').textContent = str;
   const pct = 1 - (pomo.remaining / Math.max(pomo.total, 1));
   const offset = RING_CIRCUMFERENCE - pct * RING_CIRCUMFERENCE;
-  if (window.anime) anime({ targets:'#pomoRing', strokeDashoffset:offset, duration:500, easing:'easeOutQuart' });
+  if (anime) anime({ targets:'#pomoRing', strokeDashoffset:offset, duration:500, easing:'easeOutQuart' });
   else document.getElementById('pomoRing').style.strokeDashoffset = offset;
 }
 
@@ -1229,7 +1197,7 @@ function openNoteModal(note = null) {
   setTimeout(() => document.getElementById('noteTitleInput').focus(), 420);
 }
 
-window.getNoteById = id => notes.find(n => n.id === id);
+const getNoteById = id => notes.find(n => n.id === id);
 window.openNoteModal = openNoteModal;
 
 document.querySelectorAll('.color-swatch').forEach(sw => {
@@ -1314,7 +1282,7 @@ function renderNotes() {
   if (!filtered.length) { list.innerHTML = ''; empty.style.display='block'; return; }
   empty.style.display = 'none';
   list.innerHTML = filtered.map(n => {
-    const preview = n.content ? n.content.replace(/[#*`_\[\]!]/g,'').slice(0,90) : '';
+    const preview = n.content ? n.content.replace(/[#*`_[\]!]/g,'').slice(0,90) : '';
     return `<div class="note-card note-color-${n.color||'default'} ${n.pinned?'pinned':''}" data-act="openNote" data-id="${escHtml(n.id)}">
       <button class="note-convert-btn" title="Transformer en tâche" aria-label="Transformer en tâche" data-act="noteToTask" data-id="${escHtml(n.id)}"><i class="ph ph-check-square"></i></button>
       <div class="note-title">${escHtml(n.title)}</div>
@@ -1326,7 +1294,7 @@ function renderNotes() {
       </div>
     </div>`;
   }).join('');
-  if (window.anime) anime({ targets:'#notesList .note-card', opacity:[0,1], scale:[.94,1], delay:anime.stagger(35), duration:250, easing:'easeOutCubic' });
+  if (anime) anime({ targets:'#notesList .note-card', opacity:[0,1], scale:[.94,1], delay:anime.stagger(35), duration:250, easing:'easeOutCubic' });
 }
 
 document.getElementById('viewGrid').addEventListener('click', () => { settings.notesView='grid'; saveSettings(); renderNotes(); });
@@ -1376,7 +1344,7 @@ document.querySelectorAll('.dur-btn').forEach(btn => {
     document.getElementById(`dur${dur.charAt(0).toUpperCase()+dur.slice(1)}Display`).textContent = newVal;
     if (pomo.mode === dur && !pomo.running) pomoSetMode(dur);
     saveSettings();
-    if (window.anime) anime({ targets: btn.parentElement.querySelector('.dur-val'), scale:[1.3,1], duration:200, easing:'easeOutBack' });
+    if (anime) anime({ targets: btn.parentElement.querySelector('.dur-val'), scale:[1.3,1], duration:200, easing:'easeOutBack' });
   });
 });
 
@@ -1422,7 +1390,7 @@ function renderDashboard() {
   const fill = document.getElementById('globalRingFill');
   fill.style.strokeDasharray = C2;
   const targetOffset = C2 - (pct/100)*C2;
-  if (window.anime) anime({ targets:fill, strokeDashoffset:[C2,targetOffset], duration:1200, easing:'easeOutCubic' });
+  if (anime) anime({ targets:fill, strokeDashoffset:[C2,targetOffset], duration:1200, easing:'easeOutCubic' });
   else fill.style.strokeDashoffset = targetOffset;
   document.getElementById('globalRingPct').textContent = pct+'%';
   document.getElementById('globalRingSub').textContent = total ? `${done} sur ${total} tâche${total>1?'s':''}` : 'Aucune tâche';
@@ -1433,7 +1401,7 @@ function renderDashboard() {
   document.getElementById('statNotes').textContent = notes.length;
   const totalMin = sessions.filter(s=>s.type==='focus').reduce((a,s)=>a+s.duration,0);
   document.getElementById('statFocusMin').textContent = totalMin;
-  if (window.anime) anime({ targets:'.stat-value', opacity:[0,1], translateY:[6,0], delay:anime.stagger(80), duration:380, easing:'easeOutCubic' });
+  if (anime) anime({ targets:'.stat-value', opacity:[0,1], translateY:[6,0], delay:anime.stagger(80), duration:380, easing:'easeOutCubic' });
   renderCharts();
 }
 
@@ -1453,7 +1421,10 @@ function getChartColors() {
 // 'hsl(h,s%,l%)' → 'hsla(h,s%,l%,a)' (concaténer un suffixe hexa à une couleur hsl est invalide)
 function withAlpha(hsl, a) { return hsl.replace(/^hsl\((.*)\)$/, `hsla($1,${a})`); }
 
-function renderCharts() {
+// Chart.js n'est chargé qu'à la première ouverture des statistiques (démarrage plus léger)
+let Chart = null;
+async function renderCharts() {
+  if (!Chart) Chart = (await import('chart.js/auto')).default;
   const colors = getChartColors();
   const bf = { family:'DM Sans', size:11 };
   const cats = {};
@@ -1482,7 +1453,7 @@ function renderCharts() {
   if (chartFocus7) chartFocus7.destroy();
   chartFocus7 = new Chart(document.getElementById('chartFocus7').getContext('2d'), {
     type:'bar',
-    data: { labels:days7.map(d=>window.dayjs?dayjs(d).format('ddd'):d.slice(5)), datasets:[{ data:focus7, backgroundColor:withAlpha(colors.accent,.73), borderRadius:8, borderSkipped:false }] },
+    data: { labels:days7.map(d=>dayjs(d).format('ddd')), datasets:[{ data:focus7, backgroundColor:withAlpha(colors.accent,.73), borderRadius:8, borderSkipped:false }] },
     options: { responsive:true, maintainAspectRatio:true, plugins:{legend:{display:false}}, scales:{ x:{grid:{color:colors.grid},ticks:{color:colors.label,font:bf}}, y:{grid:{color:colors.grid},ticks:{color:colors.label,font:bf},beginAtZero:true} }, animation:{delay:(ctx)=>ctx.dataIndex*60,duration:600} }
   });
   chartsInitialized = true;
@@ -1667,8 +1638,8 @@ function agendaShift(dir) {
   renderAgenda(); gcalRefresh();
 }
 
-window.wAgendaGoDay = key => { agendaState.date = key; settings.agendaView = 'day'; saveSettings(); renderAgenda(); gcalRefresh(); };
-window.wRescheduleToday = id => wPlanTask(id, todayStr());
+const wAgendaGoDay = key => { agendaState.date = key; settings.agendaView = 'day'; saveSettings(); renderAgenda(); gcalRefresh(); };
+const wRescheduleToday = id => wPlanTask(id, todayStr());
 async function wPlanTask(id, date) {
   const t = tasks.find(x => x.id === id); if (!t) return;
   t.dueDate = date;
@@ -1686,7 +1657,6 @@ const reduceMotion = () => !!window.matchMedia?.('(prefers-reduced-motion: reduc
 function initAgendaDrag() {
   _agendaSortables.forEach(sb => { try { sb.destroy(); } catch (e) {} });
   _agendaSortables = [];
-  if (!window.Sortable) return;
   const common = {
     draggable: '.ag-task', delay: 220, delayOnTouchOnly: true, animation: reduceMotion() ? 0 : 150,
     ghostClass: 'ag-drag-ghost', chosenClass: 'ag-drag-chosen', filter: '.ag-check, .ag-mini-btn', preventOnFilter: false,
@@ -1975,7 +1945,7 @@ async function phoneCalPushTask(task) {
   return String(id);
 }
 
-window.wOpenPhoneCal = ms => { PhoneCal?.openCalendar?.({ date: ms }).catch(() => {}); };
+const wOpenPhoneCal = ms => { PhoneCal?.openCalendar?.({ date: ms }).catch(() => {}); };
 
 // ── Actions communes ──────────────────────────────────────────────────
 async function gcalPushTask(task) {
@@ -2443,7 +2413,7 @@ function renderBackupSettings() {
     </div>`).join('');
 }
 // Restauration en deux temps : 1er appui = « Confirmer ? », 2e appui = restaure
-window.wRestoreBackup = async (id, btn) => {
+const wRestoreBackup = async (id, btn) => {
   const bk = backups.find(b => b.id === id); if (!bk) return;
   if (!btn.classList.contains('confirm')) {
     btn.classList.add('confirm'); btn.innerHTML = '<span style="font-size:.7rem;font-weight:700">OK ?</span>';
@@ -2455,11 +2425,11 @@ window.wRestoreBackup = async (id, btn) => {
   renderBackupSettings();
   showToast(`<i class="ph ph-arrow-counter-clockwise" style="font-size:13px"></i> Restauré : ${fmtBackupDate(bk.createdAt)}`, 3500);
 };
-window.wDownloadBackup = id => {
+const wDownloadBackup = id => {
   const bk = backups.find(b => b.id === id);
   if (bk) exportBackupFile(bk.data, `zenith-${bk.createdAt.slice(0, 16).replace(/[T:]/g, '-')}.json`);
 };
-window.wDeleteBackup = async id => {
+const wDeleteBackup = async id => {
   if (!db) return;
   await db.delete('backups', id);
   await loadBackups(); renderBackupSettings();
@@ -2729,7 +2699,7 @@ function openSyncConfigModal() {
   const section = document.querySelector('#settingsModal .sync-status-bar')?.closest('.settings-section');
   section?.appendChild(div);
 }
-window.saveClientId = () => {
+const saveClientId = () => {
   const val = document.getElementById('clientIdInput')?.value.trim();
   if (val) {
     GDRIVE.CLIENT_ID = val;
@@ -2988,7 +2958,7 @@ async function addExternalTasks(items) {
 async function drainNativeInbox() {
   const Inbox = NativePlugins.ZenithInbox;
   if (!Inbox) return;
-  let items = [];
+  let items;
   try { ({ items = [] } = await Inbox.drain()); } catch (e) { return; }
   const taskItems = items.filter(i => i.type === 'task');
   const n = await addExternalTasks(taskItems);
@@ -3361,9 +3331,9 @@ document.addEventListener('click', e => {
 });
 
 async function initApp() {
-  if (window.dayjs) { dayjs.extend(window.dayjs_plugin_relativeTime); dayjs.locale('fr'); }
+  dayjs.extend(relativeTime); dayjs.locale('fr');
   // « Réduire les animations » du système : pas d'animations ni de confettis
-  if (reduceMotion()) { window.anime = undefined; window.confetti = undefined; }
+  if (reduceMotion()) { anime = undefined; confetti = undefined; }
   // Load & apply settings immediately (sync)
   loadSettings();
   applyFontSize(settings.fontSize);
@@ -3439,5 +3409,6 @@ window.addEventListener('appinstalled', () => {
   console.log('[PWA] App installed successfully');
 });
 
-window.addEventListener('load', () => initApp());
-})();
+// Les modules s'exécutent après l'analyse du HTML : on démarre tout de suite
+initApp();
+registerPwa();

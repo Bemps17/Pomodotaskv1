@@ -1,13 +1,13 @@
-// Vérifie que l'app ne charge plus rien depuis un CDN : toutes les
-// bibliothèques, polices et icônes doivent venir de vendor/.
-// Seuls les services Google (connexion, Drive, Agenda, Tasks), le lien vers
-// et le lien vers GitHub sont autorisés (les ambiances sont dans sounds/).
-import { readFileSync } from 'node:fs';
+// Vérifie que l'app ne charge rien depuis un CDN : les bibliothèques, polices et icônes
+// sont installées par npm et assemblées par Vite, les ambiances sont dans public/sounds/.
+// Seuls les services Google (connexion, Drive, Agenda, Tasks) et le lien vers GitHub sont autorisés.
+import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const FILES = ['index.html', 'core.js', 'app.js', 'sounds.js', 'sw.js', 'style.css', 'manifest.json'];
+const walk = d => readdirSync(join(root, d)).flatMap(f => statSync(join(root, d, f)).isDirectory() ? walk(join(d, f)) : [join(d, f)]);
+const FILES = ['index.html', 'public/manifest.json', ...walk('src').filter(f => /\.(js|ts|css)$/.test(f))];
 const ALLOWED = [
   /^accounts\.google\.com$/, /^(www|tasks)\.googleapis\.com$/,  // API Google
   /^github\.com$/,                                              // lien « Nouveautés »
@@ -22,7 +22,7 @@ for (const f of FILES) {
   });
 }
 if (bad.length) {
-  console.error('Ressources externes interdites (utiliser vendor/, voir scripts/vendor-libs.mjs) :\n  ' + bad.join('\n  '));
+  console.error("Ressources externes interdites (installer la bibliothèque avec npm et l'importer) :\n  " + bad.join('\n  '));
   process.exit(1);
 }
 console.log('Aucun CDN : toutes les ressources sont servies par l\'app');

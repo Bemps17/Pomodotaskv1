@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { createRequire } from 'node:module';
 
-const { todayPlan, greeting, hexToHsl, accentFromHex, resolveTheme } = createRequire(import.meta.url)('../core.js');
+import { todayPlan, greeting, hexToHsl, accentFromHex, resolveTheme } from '../src/core';
 const today = '2026-12-16';
 const T = (id, extra = {}) => ({ id, title: id, priority: 'med', done: false, dueDate: today, dueTime: null, quadrant: null, ...extra });
 

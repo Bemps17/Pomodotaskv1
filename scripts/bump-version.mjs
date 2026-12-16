@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // Monte la version de Zenith partout où elle apparaît, et date la section « Non publié » du CHANGELOG.
 //
-//   npm run version -- 3.2.0    → met à jour package.json, app.js, sw.js et CHANGELOG.md
+//   npm run version -- 3.2.0    → met à jour package.json et date la section du CHANGELOG.md
+//   (l'app lit la version de package.json au build : __APP_VERSION__, voir vite.config.mjs ;
+//    le service worker Workbox se renouvelle seul quand les fichiers changent)
 //   npm run version -- --check  → vérifie que les fichiers annoncent tous la même version (utilisé par la CI)
 //
 // Le tag Git vX.Y.Z et la release GitHub sont créés automatiquement par
@@ -16,8 +18,6 @@ const read = name => readFileSync(file(name), 'utf8');
 
 const SOURCES = {
   'package.json': { re: /"version":\s*"([^"]+)"/, fmt: v => `"version": "${v}"` },
-  'app.js': { re: /const APP_VERSION = '([^']+)';/, fmt: v => `const APP_VERSION = '${v}';` },
-  'sw.js': { re: /const CACHE_NAME\s+= 'zenith-([^']+)';/, fmt: v => `const CACHE_NAME  = 'zenith-${v}';` },
 };
 
 function currentVersions() {
@@ -38,7 +38,7 @@ if (arg === '--check') {
   if (distinct.length > 1) problems.push('Versions différentes : ' + JSON.stringify(versions));
   if (!changelog.includes(`## [${distinct[0]}]`)) problems.push(`CHANGELOG.md n'a pas de section ## [${distinct[0]}]`);
   if (problems.length) { console.error('✗ ' + problems.join('\n✗ ')); process.exit(1); }
-  console.log(`✓ Version ${distinct[0]} cohérente (package.json, app.js, sw.js, CHANGELOG.md)`);
+  console.log(`✓ Version ${distinct[0]} cohérente (package.json, CHANGELOG.md)`);
   process.exit(0);
 }
 

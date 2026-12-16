@@ -2,12 +2,10 @@
 // Zenith — BANQUE DE SONS
 // Tous les sons de l'app passent par ce fichier : ambiances du Pomodoro,
 // alarmes de fin de session, petits sons d'interface et annonces vocales.
-// Un seul AudioContext, un seul catalogue, une seule API : window.SoundBank.
+// Un seul AudioContext, un seul catalogue, une seule API : SoundBank (module ES).
 // Aucune bibliothèque externe : Web Audio natif, fonctionne hors ligne
 // (PWA et APK Android).
 // =====================================================================
-(function () {
-'use strict';
 
 // ── Réglages fournis par l'app (SoundBank.configure) ─────────────────
 let cfg = {
@@ -111,6 +109,9 @@ function makeFilter(type, freq, Q = 1) {
 }
 
 /** Gain simple */
+// Décibels → gain linéaire (manquait depuis le retrait de Tone.js : la synthèse plantait)
+const dbToGain = db => Math.pow(10, db / 20);
+
 function makeGain(val = 1) {
   const g = AC.ctx.createGain();
   g.gain.value = val;
@@ -499,7 +500,7 @@ function soundSpace() {
 // =====================================================================
 // CATALOGUE — une entrée par son
 // ambiances : files = vrais enregistrements embarqués dans l'app (sounds/ambiences/,
-//                     CC0, voir sounds/ambiences/CREDITS.md), mis en boucle sans couture ;
+//                     CC0, voir public/sounds/ambiences/CREDITS.md), mis en boucle sans couture ;
 //                     gardés en cache par le service worker au premier lancement
 //             synth = synthèse Web Audio, seulement si le fichier ne se charge pas
 // alarms    : sons de fin de session Pomodoro, synthétisés
@@ -746,7 +747,7 @@ function announce(text) {
 
 const list = obj => Object.entries(obj).map(([key, v]) => ({ key, label: v.label, icon: v.icon }));
 
-window.SoundBank = {
+export const SoundBank = {
   configure(opts) { cfg = { ...cfg, ...opts }; },
   // Catalogue
   ambiences: list(AMBIENCES),
@@ -761,4 +762,3 @@ window.SoundBank = {
   // Alarmes, interface, voix
   playAlarm, playUi, speak, announce,
 };
-})();

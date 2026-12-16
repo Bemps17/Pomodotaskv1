@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { createRequire } from 'node:module';
 
-const { parseQuickAdd } = createRequire(import.meta.url)('../core.js');
+import { parseQuickAdd } from '../src/core';
 // Mercredi 16 décembre 2026
 const opts = { today: '2026-12-16', categories: ['Travail', 'Santé', 'Finances', 'Personnel', 'Sport', 'Autre'] };
 const p = text => parseQuickAdd(text, opts);

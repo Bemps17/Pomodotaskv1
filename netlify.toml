@@ -1,7 +1,10 @@
-# La PWA est publiée depuis www/ (copie des fichiers web, sans le projet Android ni node_modules)
+# La PWA est assemblée par Vite dans dist/ (voir vite.config.mjs)
 [build]
-  command = "npm run build:web"
-  publish = "www"
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "24"
 
 [[headers]]
   for = "/*"
@@ -10,7 +13,7 @@
     X-Content-Type-Options = "nosniff"
     Referrer-Policy        = "strict-origin-when-cross-origin"
     Permissions-Policy     = "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"
-    # CSP : scripts uniquement servis par l'app (vendor/, aucun CDN ni script en ligne) + connexion Google.
+    # CSP : scripts uniquement servis par l'app (build Vite, aucun CDN ni script en ligne) + connexion Google.
     # Les styles en ligne restent permis (attributs style= générés par l'app et Chart.js).
     # Pas de <meta> CSP dans index.html : l'app Android (Capacitor) injecte son pont natif en script en ligne.
     # Pour ajouter un service externe : le déclarer ici ET dans scripts/check-offline.mjs.
@@ -28,35 +31,16 @@
     Cache-Control = "no-cache"
     Content-Type  = "application/manifest+json"
 
+# Fichiers assemblés par Vite : leur nom change à chaque contenu, on peut les garder un an
 [[headers]]
-  for = "/style.css"
+  for = "/assets/*"
   [headers.values]
-    Cache-Control = "public, max-age=86400"
-
-[[headers]]
-  for = "/core.js"
-  [headers.values]
-    Cache-Control = "public, max-age=86400"
-
-[[headers]]
-  for = "/app.js"
-  [headers.values]
-    Cache-Control = "public, max-age=86400"
-
-[[headers]]
-  for = "/sounds.js"
-  [headers.values]
-    Cache-Control = "public, max-age=86400"
+    Cache-Control = "public, max-age=31536000, immutable"
 
 [[headers]]
   for = "/sounds/*"
   [headers.values]
     Cache-Control = "public, max-age=2592000"
-
-[[headers]]
-  for = "/vendor/*"
-  [headers.values]
-    Cache-Control = "public, max-age=86400"
 
 [[headers]]
   for = "/icon-*.png"

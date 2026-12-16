@@ -14,6 +14,37 @@ Le tag `vX.Y.Z` et la release GitHub sont créés automatiquement.
 
 ## [Non publié]
 
+## [4.0.0] - 2026-12-16
+
+Version « Fondations » : rien de neuf à l'écran, l'app se comporte comme la v3.7, mais elle est maintenant
+assemblée par Vite, son cœur est en TypeScript et son service worker est géré par Workbox. Les versions suivantes
+coûteront moins cher à écrire et à vérifier.
+
+### Ajouté
+- **« Nouvelle version disponible »** sur la PWA : quand une mise à jour est en ligne, un message propose
+  **Recharger** au lieu de changer l'app en pleine utilisation.
+
+### Modifié
+- **Build Vite** : l'app est écrite en modules ES (`src/`) et assemblée dans `dist/`, utilisé par Netlify et par l'APK.
+  `npm run dev` recharge l'app instantanément pendant le développement.
+- **Bibliothèques, polices et icônes installées par npm** et intégrées au build : le dossier `vendor/` et son script
+  disparaissent. Toujours aucun CDN.
+- **Service worker Workbox** : la liste des fichiers à garder hors ligne est générée au build (plus de liste à la
+  main). Les ambiances restent dans leur propre cache. Le passage depuis la v3 se fait tout seul.
+- Les graphiques (Chart.js) ne se chargent qu'à la première ouverture des statistiques : démarrage plus léger.
+- La version n'est plus écrite que dans `package.json` (lue au build).
+
+### Corrigé
+- La synthèse de secours des ambiances plantait (une fonction de conversion de volume manquait depuis le retrait de
+  Tone.js).
+
+### Technique
+- Cœur sans interface en **TypeScript** (`src/core.ts`), avec les types `Task`, `Note`, `Session` et `Settings`
+  (`src/types.ts`), vérifié par `tsc` en CI.
+- **ESLint** en CI. Premiers modules sortis d'`app.js` : `platform/native.js`, `platform/pwa.js`, `ui/toast.js`.
+- 3 nouveaux parcours de bout en bout : polices et icônes chargées, graphiques à la demande, synthèse de secours,
+  démarrage hors ligne avec le service worker.
+
 ## [3.7.0] - 2026-12-16
 
 Version « Aujourd'hui et Material You » : l'app s'ouvre sur ta journée et prend les couleurs de ton téléphone.
@@ -193,7 +224,8 @@ Première version publiée de Zenith (reprise de Pomotaskv1, réorganisée en pl
 - Import / export JSON avec validation, sauvegarde et restauration sur Google Drive.
 - PWA installable et utilisable hors ligne (Service Worker).
 
-[Non publié]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.7.0...HEAD
+[Non publié]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.0.0...HEAD
+[4.0.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.7.0...v4.0.0
 [3.7.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.6.0...v3.7.0
 [3.6.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.5.0...v3.6.0
 [3.5.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.4.0...v3.5.0

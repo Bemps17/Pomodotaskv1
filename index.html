@@ -11,32 +11,10 @@
 <meta name="apple-mobile-web-app-title" content="Zenith">
 <meta name="description" content="Productivité offline-first : tâches, Pomodoro, notes, statistiques.">
 <link rel="manifest" href="/manifest.json">
-<!-- FIX 4 — Icônes à la racine, plus de /icons/ -->
 <link rel="icon" href="/favicon.ico">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 
-<!-- Polices et icônes servies par l'app (vendor/, généré par npm run vendor) -->
-<link rel="stylesheet" href="/vendor/fonts/fonts.css">
-<link rel="stylesheet" href="/vendor/phosphor/regular/style.css">
-<link rel="stylesheet" href="/vendor/phosphor/fill/style.css">
-
-<!-- App stylesheet -->
-<link rel="stylesheet" href="/style.css">
-
-<!-- Bibliothèques locales (vendor/) — aucun CDN : l'app et l'APK marchent hors ligne -->
-<!-- idb (sync, doit être disponible avant init) -->
-<script src="/vendor/idb.umd.js"></script>
-<script src="/vendor/sortable.min.js" defer></script>
-<script src="/vendor/marked.min.js" defer></script>
-<script src="/vendor/purify.min.js" defer></script>
-<script src="/vendor/chart.umd.min.js" defer></script>
-<script src="/vendor/dayjs.min.js"></script>
-<script src="/vendor/dayjs-locale-fr.js"></script>
-<script src="/vendor/dayjs-relativeTime.js"></script>
-<script src="/vendor/fuse.min.js"></script>
-<script src="/vendor/anime.min.js"></script>
-<script src="/vendor/confetti.browser.js"></script>
-
+<!-- Styles, polices, icônes et scripts : assemblés par Vite depuis src/main.js (aucun CDN) -->
 </head>
 <body>
 <div id="app">
@@ -739,10 +717,6 @@
   <button class="btn-primary" id="resetFiltersBtn" style="width:100%;margin-top:22px"><i class="ph ph-arrow-counter-clockwise" style="font-size:15px"></i> Réinitialiser</button>
 </div>
 
-<!-- ==================== SCRIPT ==================== -->
-<!-- App JS -->
-<script src="/sounds.js" defer></script>
-<script src="/core.js" defer></script>
-<script src="/app.js" defer></script>
+<script type="module" src="/src/main.js"></script>
 </body>
 </html>

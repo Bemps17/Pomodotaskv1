@@ -1,0 +1,419 @@
+// =====================================================================
+// Zenith — cœur sans interface : dates, normalisation des données,
+// validation d'import, récurrence, matrice d'Eisenhower, saisie rapide,
+// rappels, couleurs, plan du jour, Markdown sûr.
+// Aucune dépendance au DOM ni aux bibliothèques : testé tel quel par Vitest (tests/*.test.mjs).
+// =====================================================================
+import type {
+  ChecklistItem, DateKey, IsoStamp, Note, Quadrant, QuickAdd, Recurrence, Reminder, Session, Syncable, Task
+} from './types';
+
+/** Données brutes (import, ancienne version, Drive) avant normalisation */
+type Raw = Record<string, any>;
+
+export const QUADRANT_KEYS: readonly Quadrant[] = ['do', 'plan', 'delegate', 'drop'];
+export const RECURRENCES: readonly Recurrence[] = ['daily', 'weekdays', 'weekly', 'monthly'];
+// Une suppression reste mémorisée 30 jours (pour la future synchro), puis disparaît.
+export const TOMBSTONE_TTL_MS = 30 * 24 * 3600 * 1000;
+
+// ── Dates ────────────────────────────────────────────────────────────
+export function uid(): string { return Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+export function dateKey(d: Date | number | string): DateKey {
+  const x = d instanceof Date ? d : new Date(d);
+  return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+}
+export function todayStr(): DateKey { return dateKey(new Date()); }
+export function parseKey(k: DateKey): Date { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); }
+export function addDays(k: DateKey, n: number): DateKey { const d = parseKey(k); d.setDate(d.getDate() + n); return dateKey(d); }
+export function nowIso(): IsoStamp { return new Date().toISOString(); }
+
+// Horodatage de modification : toujours un ISO complet (UTC).
+// Les anciennes données n'avaient qu'une date « AAAA-MM-JJ » : on la prend à minuit, heure locale.
+export function toStamp(v: unknown, fallback: IsoStamp | null = null): IsoStamp | null {
+  if (typeof v === 'number' && Number.isFinite(v)) return new Date(v).toISOString();
+  if (typeof v === 'string') {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return parseKey(v).toISOString();
+    const t = Date.parse(v);
+    if (!Number.isNaN(t)) return new Date(t).toISOString();
+  }
+  return fallback;
+}
+
+export function escHtml(s: unknown): string {
+  if (!s) return '';
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+}
+
+// ── Normalisation (import, restauration, données des anciennes versions) ──
+export function normalizeChecklist(list: unknown): ChecklistItem[] {
+  return Array.isArray(list) ? list.filter((s: Raw) => s && String(s.text || '').trim()).map((s: Raw) => ({
+    id: String(s.id || uid()),
+    text: String(s.text || ''),
+    done: Boolean(s.done)
+  })) : [];
+}
+
+function syncFields(x: Raw, createdAt: unknown): Pick<Syncable, 'updatedAt' | 'deletedAt'> {
+  return {
+    updatedAt: toStamp(x.updatedAt) || toStamp(createdAt) || nowIso(),
+    deletedAt: toStamp(x.deletedAt)
+  };
+}
+
+export function normalizeTask(t: Raw): Task {
+  const createdAt = t.createdAt || todayStr();
+  return {
+    id: String(t.id || uid()),
+    title: String(t.title || 'Sans titre'),
+    priority: ['high', 'med', 'low'].includes(t.priority) ? t.priority : 'med',
+    category: String(t.category || 'Autre'),
+    notes: String(t.notes || ''),
+    tags: Array.isArray(t.tags) ? t.tags.map(String) : [],
+    subtasks: normalizeChecklist(t.subtasks),
+    done: Boolean(t.done),
+    createdAt,
+    completedAt: t.completedAt || null,
+    sortOrder: typeof t.sortOrder === 'number' ? t.sortOrder : 9999,
+    dueDate: /^\d{4}-\d{2}-\d{2}$/.test(t.dueDate || '') ? t.dueDate : null,
+    dueTime: /^\d{2}:\d{2}$/.test(t.dueTime || '') ? t.dueTime : null,
+    duration: Number(t.duration) > 0 ? Number(t.duration) : 30,
+    recurrence: RECURRENCES.includes(t.recurrence) ? t.recurrence : null,
+    gcalEventId: t.gcalEventId || null,
+    phoneEventId: t.phoneEventId || null,
+    gtaskId: t.gtaskId || null,
+    spawnedNext: Boolean(t.spawnedNext),
+    quadrant: QUADRANT_KEYS.includes(t.quadrant) ? t.quadrant : null,
+    noteMeta: t.noteMeta && typeof t.noteMeta === 'object' ? { color: t.noteMeta.color || 'default', pinned: Boolean(t.noteMeta.pinned) } : null,
+    ...syncFields(t, createdAt)
+  };
+}
+
+export function normalizeNote(n: Raw): Note {
+  const createdAt = n.createdAt || todayStr();
+  return {
+    id: String(n.id || uid()),
+    title: String(n.title || 'Sans titre'),
+    content: String(n.content || ''),
+    tags: Array.isArray(n.tags) ? n.tags.map(String) : [],
+    color: n.color || 'default',
+    pinned: Boolean(n.pinned),
+    checklist: normalizeChecklist(n.checklist),
+    // Réglages de tâche gardés quand une tâche devient une note (pour la reconversion)
+    taskMeta: n.taskMeta && typeof n.taskMeta === 'object' ? { ...n.taskMeta } : null,
+    createdAt,
+    ...syncFields(n, createdAt)
+  };
+}
+
+export function normalizeSession(s: Raw): Session {
+  const ts = Number(s.ts) || Date.now();
+  return {
+    id: String(s.id || uid()),
+    type: ['focus', 'short', 'long'].includes(s.type) ? s.type : 'focus',
+    duration: Number(s.duration) || 25,
+    date: s.date || todayStr(),
+    ts,
+    taskId: s.taskId || '',
+    updatedAt: toStamp(s.updatedAt) || new Date(ts).toISOString(),
+    deletedAt: toStamp(s.deletedAt)
+  };
+}
+
+// ── Synchro : qui gagne entre deux versions d'un même élément ────────
+export function isNewer(a: Partial<Syncable> | undefined, b: Partial<Syncable> | undefined): boolean { return String(a?.updatedAt || '') > String(b?.updatedAt || ''); }
+
+// Fusionne deux listes par id : la version la plus récente gagne, suppressions comprises.
+export function mergeById<T extends { id: string; updatedAt?: string }>(local: T[], remote: T[]): T[] {
+  const out = new Map(local.map(x => [x.id, x]));
+  for (const r of remote) {
+    const l = out.get(r.id);
+    if (!l || isNewer(r, l)) out.set(r.id, r);
+  }
+  return [...out.values()];
+}
+
+// Suppressions plus vieilles que TOMBSTONE_TTL_MS : à effacer pour de bon.
+export function isExpiredTombstone(x: Partial<Syncable>, now: number = Date.now()): boolean {
+  return !!x.deletedAt && now - Date.parse(x.deletedAt) > TOMBSTONE_TTL_MS;
+}
+
+// ── Import ───────────────────────────────────────────────────────────
+export function validateImportData(data: any): string[] {
+  const errors: string[] = [];
+  if (typeof data !== 'object' || data === null || Array.isArray(data)) { errors.push('Fichier JSON invalide'); return errors; }
+  if (data.tasks !== undefined) {
+    if (!Array.isArray(data.tasks)) errors.push('"tasks" doit être un tableau');
+    else data.tasks.forEach((t: Raw, i: number) => {
+      if (!t || typeof t !== 'object') { errors.push(`Tâche #${i + 1}: format invalide`); return; }
+      if (!t.id) errors.push(`Tâche #${i + 1}: champ "id" manquant`);
+      if (!t.title) errors.push(`Tâche #${i + 1}: champ "title" manquant`);
+    });
+  }
+  if (data.notes !== undefined) {
+    if (!Array.isArray(data.notes)) errors.push('"notes" doit être un tableau');
+    else data.notes.forEach((n: Raw, i: number) => {
+      if (!n || typeof n !== 'object') { errors.push(`Note #${i + 1}: format invalide`); return; }
+      if (!n.id) errors.push(`Note #${i + 1}: champ "id" manquant`);
+      if (!n.title && !n.content) errors.push(`Note #${i + 1}: "title" ou "content" requis`);
+    });
+  }
+  if (data.sessions !== undefined && !Array.isArray(data.sessions)) {
+    errors.push('"sessions" doit être un tableau');
+  }
+  return errors;
+}
+
+// ── Matrice d'Eisenhower ─────────────────────────────────────────────
+// Sans choix explicite : important = priorité haute, urgent = échéance passée, aujourd'hui ou demain.
+export function autoQuadrant(t: Pick<Task, 'priority' | 'dueDate'>, today: DateKey = todayStr()): Quadrant {
+  const important = t.priority === 'high';
+  const urgent = !!t.dueDate && t.dueDate <= addDays(today, 1);
+  return important ? (urgent ? 'do' : 'plan') : (urgent ? 'delegate' : 'drop');
+}
+
+// ── Récurrence ───────────────────────────────────────────────────────
+export function nextOccurrenceDate(key: DateKey, rec: Recurrence | null | undefined): DateKey | null {
+  if (rec === 'daily') return addDays(key, 1);
+  if (rec === 'weekly') return addDays(key, 7);
+  if (rec === 'weekdays') { let k = addDays(key, 1); while ([0, 6].includes(parseKey(k).getDay())) k = addDays(k, 1); return k; }
+  if (rec === 'monthly') {
+    const d = parseKey(key), day = d.getDate();
+    const n = new Date(d.getFullYear(), d.getMonth() + 1, 1);
+    n.setDate(Math.min(day, new Date(n.getFullYear(), n.getMonth() + 1, 0).getDate()));
+    return dateKey(n);
+  }
+  return null;
+}
+
+
+// ── Saisie rapide en langage naturel ─────────────────────────────────
+// « Dentiste demain 9h30 #santé !haute tous les mois » →
+// { title: 'Dentiste', dueDate, dueTime: '09:30', category/tags, priority: 'high', recurrence: 'monthly' }
+const DAYS_FR = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+const MONTHS_FR = ['janvier', 'fevrier', 'mars', 'avril', 'mai', 'juin', 'juillet', 'aout', 'septembre', 'octobre', 'novembre', 'decembre'];
+const MONTH_RE = '(janv(?:ier)?|f[ée]v(?:rier)?|mars|avr(?:il)?|mai|juin|juil(?:let)?|ao[uû]t|sept?(?:embre)?|oct(?:obre)?|nov(?:embre)?|d[ée]c(?:embre)?)\\.?';
+const B = '(?<=^|[\\s,;(])';          // début de mot (les accents cassent \b)
+const E = '(?=$|[\\s,;.!?)])';        // fin de mot
+const deaccent = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const monthIndex = (m: string): number => { const d = deaccent(m).replace('.', ''); return MONTHS_FR.findIndex(x => x.startsWith(d.slice(0, 3)) && (d.length <= 4 || x.startsWith(d))); };
+const nextWeekday = (today: DateKey, dow: number, strictlyAfter = true): DateKey => {
+  let k = strictlyAfter ? addDays(today, 1) : today;
+  while (parseKey(k).getDay() !== dow) k = addDays(k, 1);
+  return k;
+};
+const pad = (n: number): string => String(n).padStart(2, '0');
+
+export function parseQuickAdd(input: unknown, { today = todayStr(), categories = [] as string[] }: { today?: DateKey; categories?: string[] } = {}): QuickAdd {
+  let text = ` ${String(input || '').trim()} `;
+  const out: QuickAdd = { title: '', dueDate: null, dueTime: null, priority: null, category: null, tags: [], recurrence: null };
+  const take = (re: string, fn: (m: string[]) => unknown) => {
+    text = text.replace(new RegExp(re, 'i'), (...m: string[]) => { const keep = fn(m); return keep === false ? m[0] : ' '; });
+  };
+
+  // Priorité : !haute, !h, !!!, !moyenne, !!, !basse, !
+  take(`${B}!(haute|h|urgent|important|moyenne|m|normale|basse|b)${E}`, m => {
+    const w = deaccent(m[1])[0]; out.priority = w === 'h' || w === 'u' || w === 'i' ? 'high' : w === 'b' ? 'low' : 'med';
+  });
+  if (!out.priority) take(`${B}(!{1,3})${E}`, m => { out.priority = (['low', 'med', 'high'] as const)[m[1].length - 1]; });
+
+  // #mots : catégorie connue, sinon tag
+  const cats = categories.map(c => [deaccent(c), c]);
+  let tagMatch: RegExpMatchArray | null;
+  while ((tagMatch = text.match(/(^|\s)#([\p{L}\p{N}_-]+)/u))) {
+    const word = tagMatch[2], cat = cats.find(([k]) => k === deaccent(word));
+    if (cat && !out.category) out.category = cat[1]; else if (!out.tags.includes(word)) out.tags.push(word);
+    text = text.replace(tagMatch[0], ' ');
+  }
+
+  // Répétition
+  take(`${B}(tous les jours|chaque jour|quotidien(?:ne)?(?:ment)?)${E}`, () => { out.recurrence = 'daily'; });
+  take(`${B}(en semaine|du lundi au vendredi|jours ouvr[ée]s|lun(?:di)?\\s*-\\s*ven(?:dredi)?)${E}`, () => { out.recurrence = 'weekdays'; });
+  take(`${B}(?:tous les|chaque) (${DAYS_FR.join('|')})s?${E}`, m => { out.recurrence = 'weekly'; out.dueDate = nextWeekday(today, DAYS_FR.indexOf(deaccent(m[1])), false); });
+  take(`${B}(toutes les semaines|chaque semaine|hebdo(?:madaire)?)${E}`, () => { out.recurrence = 'weekly'; });
+  take(`${B}(tous les mois|chaque mois|mensuel(?:le)?(?:ment)?)${E}`, () => { out.recurrence = 'monthly'; });
+
+  // Heure : 9h, 9h30, 09:30, à 14h, midi
+  take(`${B}(?:[àa] )?(\\d{1,2})(?:h|:)(\\d{2})?${E}`, m => {
+    const h = Number(m[1]), mi = Number(m[2] || 0);
+    if (h > 23 || mi > 59 || (m[0].includes(':') && !m[2])) return false;
+    out.dueTime = `${pad(h)}:${pad(mi)}`;
+  });
+  if (!out.dueTime) take(`${B}(?:[àa] )?midi${E}`, () => { out.dueTime = '12:00'; });
+
+  // Date
+  if (!out.dueDate) {
+    take(`${B}(aujourd'hui|aujourd’hui|auj|ce soir|ce matin)${E}`, m => {
+      out.dueDate = today;
+      if (!out.dueTime && /soir/i.test(m[1])) out.dueTime = '19:00';
+      if (!out.dueTime && /matin/i.test(m[1])) out.dueTime = '09:00';
+    });
+    if (!out.dueDate) take(`${B}(apr[eè]s[- ]demain)${E}`, () => { out.dueDate = addDays(today, 2); });
+    if (!out.dueDate) take(`${B}(demain)${E}`, () => { out.dueDate = addDays(today, 1); });
+    if (!out.dueDate) take(`${B}dans (\\d{1,3}) (jours?|semaines?|mois)${E}`, m => {
+      const n = Number(m[1]), u = deaccent(m[2]);
+      if (u.startsWith('jour')) out.dueDate = addDays(today, n);
+      else if (u.startsWith('semaine')) out.dueDate = addDays(today, 7 * n);
+      else { const d = parseKey(today); const t = new Date(d.getFullYear(), d.getMonth() + n, 1); t.setDate(Math.min(d.getDate(), new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate())); out.dueDate = dateKey(t); }
+    });
+    if (!out.dueDate) take(`${B}(?:le |ce |cette )?(${DAYS_FR.join('|')})( prochain| d'apr[eè]s)?${E}`, m => {
+      const d = deaccent(m[1]); const dow = DAYS_FR.findIndex(x => x.startsWith(d.slice(0, 3)));
+      if (dow < 0) return false;
+      out.dueDate = nextWeekday(today, dow, true);
+      if (m[2] && /apr/.test(m[2])) out.dueDate = addDays(out.dueDate, 7);
+    });
+    if (!out.dueDate) take(`${B}(?:le )?(\\d{1,2})/(\\d{1,2})(?:/(\\d{2,4}))?${E}`, m => {
+      const d = Number(m[1]), mo = Number(m[2]) - 1; let y: number | null = m[3] ? Number(m[3]) : null;
+      if (y !== null && y < 100) y += 2000;
+      return setDayMonth(d, mo, y);
+    });
+    if (!out.dueDate) take(`${B}(?:le )?(1er|\\d{1,2}) ${MONTH_RE}(?: (\\d{4}))?${E}`, m => {
+      const mo = monthIndex(m[2]); if (mo < 0) return false;
+      return setDayMonth(m[1] === '1er' ? 1 : Number(m[1]), mo, m[3] ? Number(m[3]) : null);
+    });
+    if (!out.dueDate) take(`${B}le (1er|\\d{1,2})${E}`, m => {
+      const day = m[1] === '1er' ? 1 : Number(m[1]); if (day < 1 || day > 31) return false;
+      const t = parseKey(today); let c = new Date(t.getFullYear(), t.getMonth(), day);
+      if (c.getDate() !== day || dateKey(c) < today) c = new Date(t.getFullYear(), t.getMonth() + 1, day);
+      out.dueDate = dateKey(c);
+    });
+  }
+  function setDayMonth(day: number, month: number, year: number | null): false | void {
+    const t = parseKey(today);
+    let y = year ?? t.getFullYear();
+    let c = new Date(y, month, day);
+    if (c.getMonth() !== month || day < 1) return false;     // 31/02 → pas une date
+    if (year == null && dateKey(c) < today) c = new Date(y + 1, month, day);
+    out.dueDate = dateKey(c);
+  }
+
+  // Une heure ou une répétition sans date : aujourd'hui (le prochain jour ouvré pour « en semaine »)
+  if (!out.dueDate && (out.dueTime || out.recurrence)) {
+    out.dueDate = out.recurrence === 'weekdays' && [0, 6].includes(parseKey(today).getDay()) ? nextWeekday(today, 1) : today;
+  }
+
+  out.title = text.replace(/\s+/g, ' ').trim().replace(/(\s+(à|a|le|la|pour|de|du|ce|cette|,))+$/i, '').replace(/^(,|\s)+/, '').trim();
+  return out;
+}
+
+
+// ── Rappels (notifications Android) ──────────────────────────────────
+// Identifiant numérique stable d'une notification à partir de l'id d'une tâche (31 bits, jamais 0 à 99 : réservés).
+export function notifId(key: unknown): number {
+  let h = 0;
+  for (const ch of String(key)) h = (Math.imul(h, 31) + (ch.codePointAt(0) ?? 0)) | 0;
+  return 100 + (Math.abs(h) % 2_000_000_000);
+}
+// Heure locale d'une échéance, en millisecondes
+export function dueMs(t: Pick<Task, 'dueDate' | 'dueTime'>): number | null {
+  if (!t.dueDate || !t.dueTime) return null;
+  const [h, m] = t.dueTime.split(':').map(Number);
+  const d = parseKey(t.dueDate); d.setHours(h, m, 0, 0);
+  return d.getTime();
+}
+// Rappels à programmer : tâches non faites avec date et heure, dans les `horizonDays` jours.
+export function planReminders(tasks: Task[], { now = Date.now(), offsetMin = 0, horizonDays = 14, max = 60 } = {}): Reminder[] {
+  const until = now + horizonDays * 864e5;
+  return tasks
+    .filter(t => !t.done && !t.deletedAt)
+    .map(t => ({ t, due: dueMs(t) }))
+    .filter((x): x is { t: Task; due: number } => x.due !== null && x.due - offsetMin * 60e3 > now && x.due <= until)
+    .sort((a, b) => a.due - b.due)
+    .slice(0, max)
+    .map(({ t, due }) => ({
+      id: notifId(t.id), taskId: t.id, at: due - offsetMin * 60e3,
+      title: t.title,
+      body: offsetMin ? `Dans ${offsetMin >= 60 ? offsetMin / 60 + ' h' : offsetMin + ' min'} (${t.dueTime})` : `Maintenant (${t.dueTime})`
+    }));
+}
+// Résumé du matin pour le jour `day` : null s'il n'y a rien à dire.
+export function morningSummary(tasks: Task[], day: DateKey): { title: string; body: string } | null {
+  const open = tasks.filter(t => !t.done && !t.deletedAt);
+  const todays = open.filter(t => t.dueDate === day).sort((a, b) => (a.dueTime || '99').localeCompare(b.dueTime || '99'));
+  const late = open.filter(t => t.dueDate && t.dueDate < day);
+  if (!todays.length && !late.length) return null;
+  const parts = [];
+  if (todays.length) parts.push(`${todays.length} tâche${todays.length > 1 ? 's' : ''} aujourd'hui`);
+  if (late.length) parts.push(`${late.length} en retard`);
+  const first = todays.find(t => t.dueTime);
+  const lines = [parts.join(' · ')];
+  if (first) lines.push(`Première à ${first.dueTime!.replace(':', 'h')} : ${first.title}`);
+  else if (todays.length) lines.push(todays.slice(0, 3).map(t => t.title).join(', '));
+  return { title: 'Ta journée avec Zenith', body: lines.join('\n') };
+}
+// Report d'une heure (arrondi aux 5 minutes), en changeant de jour si besoin
+export function snoozeTarget(now: number = Date.now(), minutes = 60): { dueDate: DateKey; dueTime: string } {
+  const d = new Date(now + minutes * 60e3);
+  d.setMinutes(Math.ceil(d.getMinutes() / 5) * 5, 0, 0);
+  return { dueDate: dateKey(d), dueTime: `${pad(d.getHours())}:${pad(d.getMinutes())}` };
+}
+
+
+// ── Couleurs ─────────────────────────────────────────────────────────
+// « #RRGGBB » → [teinte 0-360, saturation %, luminosité %]
+export function hexToHsl(hex: unknown): [number, number, number] | null {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '').trim());
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  const r = (n >> 16 & 255) / 255, g = (n >> 8 & 255) / 255, b = (n & 255) / 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2;
+  let h = 0, sat = 0;
+  if (max !== min) {
+    const d = max - min;
+    sat = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    h = max === r ? (g - b) / d + (g < b ? 6 : 0) : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    h *= 60;
+  }
+  return [Math.round(h), Math.round(sat * 100), Math.round(l * 100)];
+}
+// Accent lisible tiré d'une couleur système : même teinte, saturation et luminosité ajustées au thème
+export function accentFromHex(hex: unknown, dark: boolean): [number, number, number] | null {
+  const hsl = hexToHsl(hex);
+  if (!hsl) return null;
+  const [h, sat] = hsl;
+  return [h, Math.max(45, Math.min(90, sat)), dark ? 62 : 40];
+}
+// Thème réellement affiché : « auto » suit le système
+export function resolveTheme(theme: string, prefersDark: boolean): 'dark' | 'light' {
+  return theme === 'auto' ? (prefersDark ? 'dark' : 'light') : (theme === 'light' ? 'light' : 'dark');
+}
+
+
+// ── Écran « Aujourd'hui » ────────────────────────────────────────────
+// Priorités du jour : tâches du jour ou en retard, non faites, triées par case de la matrice,
+// priorité puis heure. Renvoie aussi l'avancement du jour.
+const PRIO_RANK: Record<string, number> = { high: 0, med: 1, low: 2 };
+const QUAD_RANK: Record<Quadrant, number> = { do: 0, plan: 1, delegate: 2, drop: 3 };
+export function todayPlan(tasks: Task[], today: DateKey = todayStr()) {
+  const live = tasks.filter(t => !t.deletedAt);
+  const dueToday = live.filter(t => t.dueDate === today);
+  const overdue = live.filter(t => !t.done && t.dueDate && t.dueDate < today).sort((a, b) => a.dueDate!.localeCompare(b.dueDate!));
+  const candidates = [...dueToday.filter(t => !t.done), ...overdue];
+  const rank = (t: Task): (string | number)[] => [QUAD_RANK[t.quadrant || autoQuadrant(t, today)], PRIO_RANK[t.priority] ?? 1, t.dueTime || '99:99', t.dueDate || ''];
+  const cmp = (a: Task, b: Task) => { const x = rank(a), y = rank(b); for (let i = 0; i < x.length; i++) { if (x[i] < y[i]) return -1; if (x[i] > y[i]) return 1; } return 0; };
+  const top = [...candidates].sort(cmp).slice(0, 3);
+  const doneToday = live.filter(t => t.done && (t.completedAt === today)).length;
+  return {
+    top, overdue,
+    remaining: dueToday.filter(t => !t.done).length,
+    done: doneToday,
+    total: dueToday.filter(t => !t.done).length + doneToday
+  };
+}
+export function greeting(hour: number): string { return hour < 5 ? 'Bonne nuit' : hour < 12 ? 'Bonjour' : hour < 18 ? 'Bon après-midi' : 'Bonsoir'; }
+
+// ── Markdown sûr ─────────────────────────────────────────────────────
+// Le HTML produit par marked est nettoyé par DOMPurify : une note importée ou restaurée
+// ne peut plus exécuter de script. Sans DOMPurify (tests sous Node), on affiche le texte brut,
+// jamais de HTML non nettoyé. Les bibliothèques sont passées en paramètre : le cœur reste sans dépendance.
+export interface MarkdownLibs {
+  marked?: { parse(md: string): string | Promise<string> };
+  DOMPurify?: { sanitize(html: string, cfg?: object): string };
+}
+let defaultLibs: MarkdownLibs = {};
+/** L'app branche ici marked et DOMPurify au démarrage */
+export function setMarkdownLibs(libs: MarkdownLibs): void { defaultLibs = libs; }
+export function safeMarkdown(md: string, libs: MarkdownLibs = defaultLibs): string {
+  const { marked, DOMPurify } = libs;
+  if (!marked || !DOMPurify?.sanitize) return escHtml(md || '');
+  return DOMPurify.sanitize(marked.parse(md || '') as string, { USE_PROFILES: { html: true } });
+}

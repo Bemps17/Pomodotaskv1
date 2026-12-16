@@ -1,7 +1,7 @@
 {
   "appId": "fr.bemps.zenith",
   "appName": "Zenith",
-  "webDir": "www",
+  "webDir": "dist",
   "android": {
     "allowMixedContent": false
   },

@@ -8,5 +8,5 @@ export default defineConfig({
   reporter: process.env.CI ? 'github' : 'list',
   use: { baseURL: `http://localhost:${PORT}`, trace: 'off', serviceWorkers: 'block' },
   projects: [{ name: 'mobile', use: { ...devices['Pixel 7'] } }],
-  webServer: { command: `node scripts/serve.mjs ${PORT}`, url: `http://localhost:${PORT}`, reuseExistingServer: !process.env.CI }
+  webServer: { command: `npm run build && node scripts/serve.mjs ${PORT}`, url: `http://localhost:${PORT}`, reuseExistingServer: !process.env.CI }
 });

@@ -89,52 +89,63 @@ Le jeton Google dure environ 1 h : passé ce délai, le bouton devient **Reconne
 La version courante est dans `package.json` (affichée aussi dans Paramètres). L'historique est dans [CHANGELOG.md](CHANGELOG.md).
 
 1. Pendant le travail, note chaque changement sous `## [Non publié]` dans le CHANGELOG
-2. Pour publier : `npm run version -- 3.2.0` (met à jour `package.json`, `app.js`, `sw.js` et date la section du CHANGELOG)
+2. Pour publier : `npm run version -- 3.2.0` (met à jour `package.json` et date la section du CHANGELOG ; l'app lit
+   la version au build)
 3. Merge sur `main` : la CI crée le tag `v3.2.0` et la release GitHub
 
-`npm run check` vérifie la syntaxe JS, que tous les fichiers annoncent la même version et qu'aucun CDN n'est utilisé (lancé aussi par la CI sur chaque PR).
+`npm run check` lance TypeScript (`tsc`), ESLint, vérifie la version et qu'aucun CDN n'est utilisé (lancé aussi par la CI sur chaque PR).
+
+## 🧑‍💻 Développement
+
+- `npm install`, puis `npm run dev` : serveur Vite avec rechargement instantané (sans service worker)
+- `npm run build` : assemble l'app dans `dist/` (servi par Netlify et embarqué dans l'APK)
+- `npm run preview` : build puis service de `dist/` sur http://localhost:4173 avec la CSP de production
+- `npm run lint`, `npm run typecheck` : ESLint et TypeScript séparément
 
 ## 🧪 Tests
 
-- `npm test` : tests unitaires (Vitest) du cœur sans interface `core.js` : dates, récurrence, matrice, normalisation,
+- `npm test` : tests unitaires (Vitest) du cœur sans interface `src/core.ts` : dates, récurrence, matrice, normalisation,
   fusion pour la synchro, validation d'import, Markdown sûr.
 - `npm run test:e2e` : parcours dans un vrai navigateur (Playwright) : démarrage, création, suppression, annulation,
-  migration de la base, aperçu Markdown piégé. L'app est servie par `scripts/serve.mjs` avec la même CSP que Netlify.
+  migration de la base, aperçu Markdown piégé, démarrage hors ligne. Le build (`dist/`) est servi par
+  `scripts/serve.mjs` avec la même CSP que Netlify.
   En local, une seule fois : `npx playwright install chromium`.
-- `npm start` sert l'app sur http://localhost:4173 avec la CSP de production.
 
 ## 🔒 Sécurité et données
 
 - **CSP** (`netlify.toml`) : scripts servis uniquement par l'app, plus la connexion Google. Aucun `onclick` en ligne :
-  les boutons générés portent `data-act="…"`, traité par un seul écouteur (`ACTIONS` dans `app.js`).
+  les boutons générés portent `data-act="…"`, traité par un seul écouteur (`ACTIONS` dans `src/app.js`).
   Pour ajouter un service externe : le déclarer dans la CSP et dans `scripts/check-offline.mjs`.
-- **Notes** : l'aperçu Markdown passe par DOMPurify (`safeMarkdown` dans `core.js`).
+- **Notes** : l'aperçu Markdown passe par DOMPurify (`safeMarkdown` dans `src/core.ts`).
 - **Synchro à venir** : chaque tâche, note et session porte `updatedAt` (horodatage ISO) et `deletedAt` (suppression
   logique, effacée pour de bon après 30 jours). La base IndexedDB évolue par migrations numérotées (`DB_MIGRATIONS`).
 
 ## 📦 Bibliothèques (sans CDN)
 
-Toutes les bibliothèques, polices et icônes sont servies par l'app depuis `vendor/` : rien n'est chargé depuis un CDN,
-donc la PWA et l'APK démarrent hors ligne. Les versions sont figées dans `package.json` (devDependencies).
+Les bibliothèques, polices et icônes sont installées par npm (versions figées dans `package.json`) et assemblées
+par Vite : rien n'est chargé depuis un CDN, donc la PWA et l'APK démarrent hors ligne.
 
-- Mettre à jour une lib : `npm install -D --save-exact <lib>@<version>`, puis `npm run vendor`, puis committer `vendor/` et `sw.js`
-- `npm run vendor` copie les fichiers depuis `node_modules/` et met à jour la liste de précache du service worker
-- La CI refuse une PR si `vendor/` n'est pas à jour ou si une URL de CDN réapparaît
+- Mettre à jour une lib : `npm install -D --save-exact <lib>@<version>`, puis `npm test` et `npm run test:e2e`
+- Le service worker (Workbox, `src/sw.js`) précache automatiquement tout ce que le build produit ; quand une nouvelle
+  version est en ligne, l'app affiche « Nouvelle version disponible » avec un bouton **Recharger**
+- Chart.js n'est chargé qu'à la première ouverture des statistiques
+- La CI refuse une PR si une URL de CDN réapparaît dans `src/` ou `index.html`
 
 ## 🔊 Banque de sons
 
-Tous les sons passent par `sounds.js` (`window.SoundBank`) : catalogue des ambiances, alarmes et sons d'interface,
+Tous les sons passent par `src/sounds.js` (`SoundBank`) : catalogue des ambiances, alarmes et sons d'interface,
 un seul AudioContext, volumes, fichier audio local et annonces vocales. Pour ajouter un son, on ajoute une entrée
 dans `AMBIENCES`, `ALARMS` ou `UI_SOUNDS` : les boutons et la liste des alarmes se mettent à jour seuls.
 
-Les ambiances sont de vrais enregistrements CC0 dans `sounds/ambiences/` (crédits et méthode dans
-`sounds/ambiences/CREDITS.md`). Ils sont embarqués dans l'APK et mis en cache par le service worker à la première
+Les ambiances sont de vrais enregistrements CC0 dans `public/sounds/ambiences/` (crédits et méthode
+dans `public/sounds/ambiences/CREDITS.md`). Ils sont embarqués dans l'APK et mis en cache par le service worker à la première
 écoute sur la PWA ; la synthèse Web Audio ne sert qu'en secours.
 
 ## 🛠 Stack technique
 
 | Couche | Techno |
 |--------|--------|
+| Build | Vite, modules ES, TypeScript (cœur), ESLint |
 | UI | Vanilla JS, CSS custom (Material You inspired) |
 | Données | IndexedDB via `idb@8` |
 | Recherche | Fuse.js |
@@ -144,24 +155,30 @@ Les ambiances sont de vrais enregistrements CC0 dans `sounds/ambiences/` (crédi
 | Markdown | Marked.js + DOMPurify |
 | Drag & Drop | SortableJS |
 | Audio | Web Audio API natif, banque de sons `sounds.js` |
-| Polices / icônes | Syne, DM Sans (Fontsource), Phosphor Icons — servies depuis `vendor/` |
-| PWA | Service Worker, Web App Manifest |
+| Polices / icônes | Syne, DM Sans (Fontsource), Phosphor Icons — installées par npm |
+| PWA | Service worker Workbox (vite-plugin-pwa), Web App Manifest |
 
 ## 📁 Structure
 
 ```
 zenith/
-├── index.html          ← Structure de l'app
-├── core.js             ← Cœur sans interface (dates, données, récurrence…), testé
-├── app.js              ← Logique de l'app
-├── sounds.js           ← Banque de sons (ambiances, alarmes, sons d'interface, voix)
-├── style.css
-├── sw.js               ← Service Worker (précache app + vendor/)
-├── vendor/             ← Bibliothèques, polices et icônes locales (npm run vendor)
-├── scripts/            ← version, vendor, build web, serveur local, vérifications
+├── index.html          ← Structure de l'app (charge src/main.js)
+├── src/
+│   ├── main.js         ← Point d'entrée : styles, polices, icônes, puis l'app
+│   ├── setup.js        ← Branchements avant l'app (Markdown, accès pour les tests)
+│   ├── app.js          ← Logique de l'app (interface, données, Google, Android)
+│   ├── core.ts         ← Cœur sans interface en TypeScript (dates, données, saisie rapide…), testé
+│   ├── types.ts        ← Types Task, Note, Session, Settings
+│   ├── sounds.js       ← Banque de sons (ambiances, alarmes, sons d'interface, voix)
+│   ├── sw.js           ← Service worker Workbox
+│   ├── platform/       ← Version, plugins Android, enregistrement du service worker
+│   ├── ui/             ← Messages (toast)
+│   └── styles/         ← style.css
+├── public/             ← Copié tel quel : icônes, manifest.json, sounds/
+├── scripts/            ← version, serveur local, vérifications
 ├── tests/              ← Vitest (core) et Playwright (tests/e2e)
 ├── android/            ← Projet Capacitor (APK)
-└── icon-*.png, manifest.json, netlify.toml…
+└── vite.config.mjs, tsconfig.json, eslint.config.mjs, netlify.toml…
 ```
 
 ## 📝 Licence

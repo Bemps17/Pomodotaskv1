@@ -1,6 +1,6 @@
 # Zenith sur Android (Capacitor)
 
-L'app Android embarque la même interface que la PWA (`index.html`, `app.js`, `style.css`) dans une WebView Capacitor 9, avec quelques fonctions natives en plus.
+L'app Android embarque la même interface que la PWA (build Vite de `index.html` et `src/`) dans une WebView Capacitor 9, avec quelques fonctions natives en plus.
 
 ## Ce que l'app Android ajoute
 
@@ -25,11 +25,11 @@ Chaque push construit l'APK (workflow *APK Android*). Il se télécharge dans l'
 Prérequis : Node 24+, JDK 21, Android Studio (SDK 37).
 ```bash
 npm install
-npm run android:sync   # copie la PWA dans www/ puis dans le projet Android
+npm run android:sync   # build Vite dans dist/ puis copie dans le projet Android
 npm run android:open   # ouvre Android Studio → Run
 # ou : npm run android:apk  → android/app/build/outputs/apk/debug/app-debug.apk
 ```
-Après chaque modification de `app.js`, `index.html` ou `style.css` : `npm run android:sync`.
+Après chaque modification de `src/` ou `index.html` : `npm run android:sync`.
 
 ## Configurer la connexion Google sur Android (une fois)
 
