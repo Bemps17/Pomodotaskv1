@@ -1,14 +1,23 @@
 (function() {
 'use strict';
 
+// Service worker (PWA seulement : dans l'app Android, les fichiers sont déjà embarqués dans l'APK).
+// Enregistré ici plutôt que dans un <script> en ligne, interdit par la CSP.
+if ('serviceWorker' in navigator && !window.Capacitor?.isNativePlatform?.()) {
+  const registerSW = () => navigator.serviceWorker.register('/sw.js')
+    .then(r => console.log('[SW] Registered:', r.scope))
+    .catch(e => console.warn('[SW] Failed:', e));
+  if (document.readyState === 'complete') registerSW(); else window.addEventListener('load', registerSW);
+}
+
 // FIX 1 — Sortable instance unique (évite accumulation sur renderTasks)
 let _sortableInstance = null;
 
 // ===================== CONSTANTS =====================
 // Version de l'app : à changer uniquement via `npm run version -- X.Y.Z` (voir scripts/bump-version.mjs)
-const APP_VERSION = '3.4.0';
+const APP_VERSION = '3.5.0';
 const DB_NAME = 'zenith_v3';
-const DB_VERSION = 2; // v2 (3.3.0) : store « backups » pour les sauvegardes automatiques
+const DB_VERSION = 3; // voir DB_MIGRATIONS (3 = updatedAt/deletedAt, 3.5.0)
 const LS_SETTINGS = 'zenith_v3_settings';
 const RING_C = 2 * Math.PI * 96; // ≈603.2
 
@@ -20,6 +29,13 @@ const QUADRANTS = {
   drop:     { label: 'Plus tard',        hint: 'Ni urgent ni important',    icon: 'ph-archive' }
 };
 const QUADRANT_KEYS = Object.keys(QUADRANTS);
+
+// Fonctions sans interface (core.js), testées par tests/core.test.mjs
+const {
+  uid, dateKey, todayStr, parseKey, addDays, nowIso, escHtml,
+  normalizeChecklist, normalizeTask, normalizeNote, normalizeSession,
+  isExpiredTombstone, validateImportData, autoQuadrant, nextOccurrenceDate, safeMarkdown
+} = window.ZenithCore;
 
 // App Android (Capacitor) : les plugins natifs sont exposés par window.Capacitor.Plugins.
 const IS_NATIVE = !!window.Capacitor?.isNativePlatform?.();
@@ -97,18 +113,6 @@ let selectedNoteColor = 'default';
 let undoToastTimer = null;
 
 // ===================== UTILS =====================
-function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2,6); }
-function dateKey(d) {
-  const x = d instanceof Date ? d : new Date(d);
-  return `${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,'0')}-${String(x.getDate()).padStart(2,'0')}`;
-}
-function todayStr() { return dateKey(new Date()); }
-function parseKey(k) { const [y,m,d] = k.split('-').map(Number); return new Date(y, m-1, d); }
-function addDays(k, n) { const d = parseKey(k); d.setDate(d.getDate()+n); return dateKey(d); }
-function escHtml(s) {
-  if (!s) return '';
-  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#039;');
-}
 function debounce(fn, ms) {
   let t;
   return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
@@ -176,7 +180,7 @@ function renderAccentPresets() {
     const [h,s,l] = isDark ? p.dark : p.light;
     return `<div class="accent-preset ${i === settings.accentPreset ? 'active' : ''}"
       style="background:hsl(${h},${s}%,${l}%)"
-      onclick="selectAccentPreset(${i})"></div>`;
+      data-act="accent" data-i="${i}"></div>`;
   }).join('');
 }
 window.selectAccentPreset = (i) => {
@@ -187,15 +191,32 @@ window.selectAccentPreset = (i) => {
 };
 
 // ===================== INDEXEDDB =====================
+// Migrations numérotées : la migration N fait passer la base de la version N-1 à N.
+// Pour changer le schéma : ajouter une entrée ici et augmenter DB_VERSION (jamais modifier une migration publiée).
+const SYNCED_STORES = ['tasks', 'notes', 'sessions'];
+const DB_MIGRATIONS = {
+  1: (db) => {
+    for (const name of SYNCED_STORES) if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, { keyPath: 'id' });
+  },
+  2: (db) => {
+    if (!db.objectStoreNames.contains('backups')) db.createObjectStore('backups', { keyPath: 'id' });
+  },
+  // 3 (3.5.0) : horodatage updatedAt (ISO) et deletedAt sur tâches, notes et sessions
+  3: async (db, tx) => {
+    const normalize = { tasks: normalizeTask, notes: normalizeNote, sessions: normalizeSession };
+    for (const name of SYNCED_STORES) {
+      let cursor = await tx.objectStore(name).openCursor();
+      while (cursor) { await cursor.update(normalize[name](cursor.value)); cursor = await cursor.continue(); }
+    }
+  }
+};
+
 async function openDatabase() {
   if (!window.idb) { console.warn('idb not loaded, using memory'); return; }
   try {
     db = await idb.openDB(DB_NAME, DB_VERSION, {
-      upgrade(db) {
-        if (!db.objectStoreNames.contains('tasks'))    db.createObjectStore('tasks',    { keyPath: 'id' });
-        if (!db.objectStoreNames.contains('notes'))    db.createObjectStore('notes',    { keyPath: 'id' });
-        if (!db.objectStoreNames.contains('sessions')) db.createObjectStore('sessions', { keyPath: 'id' });
-        if (!db.objectStoreNames.contains('backups'))  db.createObjectStore('backups',  { keyPath: 'id' });
+      async upgrade(db, oldVersion, newVersion, tx) {
+        for (let v = oldVersion + 1; v <= newVersion; v++) await DB_MIGRATIONS[v]?.(db, tx);
       }
     });
   } catch(e) { console.warn('IndexedDB open failed:', e); db = null; }
@@ -206,15 +227,31 @@ async function dbGetAll(store) {
   try { return await db.getAll(store); } catch(e) { return []; }
 }
 
+// Chaque écriture d'une tâche, note ou session met à jour son horodatage :
+// c'est ce qui dira quelle version garder quand deux appareils seront synchronisés.
+function stamp(store, item) {
+  if (SYNCED_STORES.includes(store)) { item.updatedAt = nowIso(); item.deletedAt = null; }
+  return item;
+}
+
 async function dbPut(store, item) {
   if (!db) return;
-  try { await db.put(store, item); } catch(e) { console.warn('dbPut error', e); }
+  try { await db.put(store, stamp(store, item)); } catch(e) { console.warn('dbPut error', e); }
   markDataChanged(store);
 }
 
+// Suppression logique : l'élément reste en base avec deletedAt (pour que la suppression
+// se propage à la synchro), il est masqué partout et effacé pour de bon après 30 jours.
 async function dbDelete(store, id) {
   if (!db) return;
-  try { await db.delete(store, id); } catch(e) {}
+  try {
+    if (SYNCED_STORES.includes(store)) {
+      const cur = await db.get(store, id);
+      if (cur) { const t = nowIso(); await db.put(store, { ...cur, updatedAt: t, deletedAt: t }); }
+    } else {
+      await db.delete(store, id);
+    }
+  } catch(e) { console.warn('dbDelete error', e); }
   markDataChanged(store);
 }
 
@@ -227,7 +264,7 @@ async function dbClear(store) {
 async function dbBulkPut(store, items) {
   if (!db) return;
   const tx = db.transaction(store, 'readwrite');
-  await Promise.all(items.map(item => tx.store.put(item)));
+  await Promise.all(items.map(item => tx.store.put(stamp(store, item))));
   await tx.done;
   markDataChanged(store);
 }
@@ -244,16 +281,34 @@ async function dbReplaceAll(store, items) {
 }
 
 async function loadAllData() {
-  [tasks, notes, sessions] = await Promise.all([
+  let [t, n, se] = await Promise.all([
     dbGetAll('tasks'),
     dbGetAll('notes'),
     dbGetAll('sessions')
   ]);
+  await purgeTombstones({ tasks: t, notes: n, sessions: se });
+  // Les éléments supprimés (deletedAt) restent en base mais ne sont jamais chargés.
+  const alive = x => !x.deletedAt;
   // Complète les champs ajoutés par les nouvelles versions (quadrant, checklist des notes…)
-  tasks = tasks.map(normalizeTask);
-  notes = notes.map(normalizeNote);
+  tasks = t.filter(alive).map(normalizeTask);
+  notes = n.filter(alive).map(normalizeNote);
+  sessions = se.filter(alive);
   // Restore manual sort order (sortOrder field, ascending)
   tasks.sort((a, b) => (a.sortOrder ?? 9999) - (b.sortOrder ?? 9999));
+}
+
+// Efface pour de bon les suppressions de plus de 30 jours
+async function purgeTombstones(all) {
+  if (!db) return;
+  for (const [store, items] of Object.entries(all)) {
+    const old = items.filter(x => isExpiredTombstone(x));
+    if (!old.length) continue;
+    try {
+      const tx = db.transaction(store, 'readwrite');
+      await Promise.all(old.map(x => tx.store.delete(x.id)));
+      await tx.done;
+    } catch (e) { console.warn('[db] purge', e); }
+  }
 }
 
 // ===================== TOAST =====================
@@ -285,95 +340,6 @@ function showUndoToast(msg, undoFn) {
 
 function clearUndoToast() {
   if (undoToastTimer) { clearTimeout(undoToastTimer); undoToastTimer = null; }
-}
-
-// ===================== IMPORT VALIDATION =====================
-function validateImportData(data) {
-  const errors = [];
-  if (typeof data !== 'object' || data === null) { errors.push('Fichier JSON invalide'); return errors; }
-  if (data.tasks !== undefined) {
-    if (!Array.isArray(data.tasks)) errors.push('"tasks" doit être un tableau');
-    else {
-      data.tasks.forEach((t, i) => {
-        if (!t.id) errors.push(`Tâche #${i+1}: champ "id" manquant`);
-        if (!t.title) errors.push(`Tâche #${i+1}: champ "title" manquant`);
-      });
-    }
-  }
-  if (data.notes !== undefined) {
-    if (!Array.isArray(data.notes)) errors.push('"notes" doit être un tableau');
-    else {
-      data.notes.forEach((n, i) => {
-        if (!n.id) errors.push(`Note #${i+1}: champ "id" manquant`);
-        if (!n.title && !n.content) errors.push(`Note #${i+1}: "title" ou "content" requis`);
-      });
-    }
-  }
-  if (data.sessions !== undefined && !Array.isArray(data.sessions)) {
-    errors.push('"sessions" doit être un tableau');
-  }
-  return errors;
-}
-
-function normalizeTask(t) {
-  return {
-    id: String(t.id || uid()),
-    title: String(t.title || 'Sans titre'),
-    priority: ['high','med','low'].includes(t.priority) ? t.priority : 'med',
-    category: String(t.category || 'Autre'),
-    notes: String(t.notes || ''),
-    tags: Array.isArray(t.tags) ? t.tags.map(String) : [],
-    subtasks: normalizeChecklist(t.subtasks),
-    done: Boolean(t.done),
-    createdAt: t.createdAt || todayStr(),
-    completedAt: t.completedAt || null,
-    sortOrder: typeof t.sortOrder === 'number' ? t.sortOrder : 9999,
-    dueDate: /^\d{4}-\d{2}-\d{2}$/.test(t.dueDate || '') ? t.dueDate : null,
-    dueTime: /^\d{2}:\d{2}$/.test(t.dueTime || '') ? t.dueTime : null,
-    duration: Number(t.duration) > 0 ? Number(t.duration) : 30,
-    recurrence: ['daily','weekdays','weekly','monthly'].includes(t.recurrence) ? t.recurrence : null,
-    gcalEventId: t.gcalEventId || null,
-    phoneEventId: t.phoneEventId || null,
-    gtaskId: t.gtaskId || null,
-    spawnedNext: Boolean(t.spawnedNext),
-    quadrant: QUADRANT_KEYS.includes(t.quadrant) ? t.quadrant : null,
-    noteMeta: t.noteMeta && typeof t.noteMeta === 'object' ? { color: t.noteMeta.color || 'default', pinned: Boolean(t.noteMeta.pinned) } : null
-  };
-}
-
-function normalizeChecklist(list) {
-  return Array.isArray(list) ? list.filter(s => s && String(s.text || '').trim()).map(s => ({
-    id: String(s.id || uid()),
-    text: String(s.text || ''),
-    done: Boolean(s.done)
-  })) : [];
-}
-
-function normalizeNote(n) {
-  return {
-    id: String(n.id || uid()),
-    title: String(n.title || 'Sans titre'),
-    content: String(n.content || ''),
-    tags: Array.isArray(n.tags) ? n.tags.map(String) : [],
-    color: n.color || 'default',
-    pinned: Boolean(n.pinned),
-    checklist: normalizeChecklist(n.checklist),
-    // Réglages de tâche gardés quand une tâche devient une note (pour la reconversion)
-    taskMeta: n.taskMeta && typeof n.taskMeta === 'object' ? { ...n.taskMeta } : null,
-    createdAt: n.createdAt || todayStr(),
-    updatedAt: n.updatedAt || todayStr()
-  };
-}
-
-function normalizeSession(s) {
-  return {
-    id: String(s.id || uid()),
-    type: ['focus','short','long'].includes(s.type) ? s.type : 'focus',
-    duration: Number(s.duration) || 25,
-    date: s.date || todayStr(),
-    ts: Number(s.ts) || Date.now(),
-    taskId: s.taskId || ''
-  };
 }
 
 // ===================== FUSE.JS =====================
@@ -464,7 +430,7 @@ function updateDrawerTagFilters() {
     return;
   }
   container.innerHTML = allTags.map(tag =>
-    `<span class="chip ${settings.filterTags.includes(tag) ? 'active' : ''}" data-tag="${escHtml(tag)}" onclick="toggleTagFilter('${escHtml(tag)}')">#${escHtml(tag)}</span>`
+    `<span class="chip ${settings.filterTags.includes(tag) ? 'active' : ''}" data-tag="${escHtml(tag)}" data-act="tagFilter">#${escHtml(tag)}</span>`
   ).join('');
 }
 window.toggleTagFilter = (tag) => {
@@ -586,10 +552,10 @@ function renderChecklistEditor(kind) {
   const cfg = CHECKLIST_EDITORS[kind];
   document.getElementById(cfg.el).innerHTML = cfg.list().map((st,i) => `
     <div class="subtask-item">
-      <div class="subtask-check ${st.done?'checked':''}" onclick="wToggleEditSub('${kind}',${i})">${st.done?'<i class="ph-fill ph-check" style="font-size:10px"></i>':''}</div>
+      <div class="subtask-check ${st.done?'checked':''}" data-act="editSubToggle" data-kind="${kind}" data-i="${i}">${st.done?'<i class="ph-fill ph-check" style="font-size:10px"></i>':''}</div>
       <div class="subtask-text ${st.done?'done':''}" data-longpress="edit:${kind}:${i}" title="Appui long pour modifier">${escHtml(st.text)}</div>
-      <button class="subtask-del" onclick="wEditSubInline('${kind}',${i})" aria-label="Modifier"><i class="ph ph-pencil-simple" style="font-size:14px"></i></button>
-      <button class="subtask-del" onclick="wRemoveEditSub('${kind}',${i})" aria-label="Supprimer"><i class="ph ph-x-circle" style="font-size:14px"></i></button>
+      <button class="subtask-del" data-act="editSubEdit" data-kind="${kind}" data-i="${i}" aria-label="Modifier"><i class="ph ph-pencil-simple" style="font-size:14px"></i></button>
+      <button class="subtask-del" data-act="editSubRemove" data-kind="${kind}" data-i="${i}" aria-label="Supprimer"><i class="ph ph-x-circle" style="font-size:14px"></i></button>
     </div>`).join('');
 }
 function renderSubtasksEditor() { renderChecklistEditor('task'); }
@@ -612,12 +578,7 @@ bindChecklistAdd('task', 'subtaskInput', 'addSubtaskBtn');
 bindChecklistAdd('note', 'noteChecklistInput', 'addNoteChecklistBtn');
 
 // ── Matrice d'Eisenhower ──
-// Sans choix explicite : important = priorité haute, urgent = échéance passée, aujourd'hui ou demain.
-function autoQuadrant(t) {
-  const important = t.priority === 'high';
-  const urgent = !!t.dueDate && t.dueDate <= addDays(todayStr(), 1);
-  return important ? (urgent ? 'do' : 'plan') : (urgent ? 'delegate' : 'drop');
-}
+// Sans choix explicite, classement automatique (autoQuadrant, core.js).
 function taskQuadrant(t) { return t.quadrant || autoQuadrant(t); }
 
 function renderQuadrantPicker() {
@@ -731,15 +692,15 @@ function cardChecklistHtml(kind, owner, items) {
   const shown = open ? items : items.slice(0, CARD_CHECKLIST_MAX);
   const rest = items.length - shown.length;
   const done = items.filter(s => s.done).length;
-  return `<div class="card-checklist" onclick="event.stopPropagation()">
+  return `<div class="card-checklist" data-act="noop">
     <div class="card-checklist-head"><i class="ph ph-check-square-offset"></i> ${done}/${items.length}
       <div class="progress-bar-bg"><div class="progress-bar-fill" style="width:${Math.round(done/items.length*100)}%"></div></div></div>
     ${shown.map(st => `<div class="card-sub ${st.done?'done':''}">
-      <div class="subtask-check ${st.done?'checked':''}" onclick="wToggleCardSub('${kind}','${owner.id}','${st.id}',event)">${st.done?'<i class="ph-fill ph-check" style="font-size:10px"></i>':''}</div>
+      <div class="subtask-check ${st.done?'checked':''}" data-act="cardSub" data-kind="${kind}" data-owner="${escHtml(owner.id)}" data-sub="${escHtml(st.id)}">${st.done?'<i class="ph-fill ph-check" style="font-size:10px"></i>':''}</div>
       <span class="card-sub-text" data-longpress="card:${kind}:${owner.id}:${st.id}">${escHtml(st.text)}</span>
     </div>`).join('')}
-    ${rest > 0 ? `<button class="card-sub-more" onclick="wToggleCardExpand('${key}')">+ ${rest} autre${rest>1?'s':''}</button>`
-      : (open && items.length > CARD_CHECKLIST_MAX ? `<button class="card-sub-more" onclick="wToggleCardExpand('${key}')">Réduire</button>` : '')}
+    ${rest > 0 ? `<button class="card-sub-more" data-act="cardExpand" data-key="${escHtml(key)}">+ ${rest} autre${rest>1?'s':''}</button>`
+      : (open && items.length > CARD_CHECKLIST_MAX ? `<button class="card-sub-more" data-act="cardExpand" data-key="${escHtml(key)}">Réduire</button>` : '')}
   </div>`;
 }
 function checklistOwner(kind, ownerId) {
@@ -747,7 +708,7 @@ function checklistOwner(kind, ownerId) {
   const n = notes.find(x => x.id === ownerId); return n ? { item: n, list: n.checklist, store: 'notes' } : null;
 }
 async function saveChecklistOwner(kind, o) {
-  if (kind === 'note') o.item.updatedAt = todayStr();
+  if (kind === 'note') o.item.updatedAt = nowIso();
   await dbPut(o.store, o.item);
   if (kind === 'task') { renderTasks(); buildFuseIndexes(); } else renderNotes();
 }
@@ -784,11 +745,11 @@ function renderTasks() {
   list.innerHTML = filtered.map(t => {
     const tagsHtml = (t.tags||[]).map(tag => `<span class="task-tag">#${escHtml(tag)}</span>`).join('');
     return `<div class="task-item ${t.priority} ${t.done?'done':''}" data-id="${t.id}">
-      <div class="task-check ${t.done?'checked':''}" id="chk-${t.id}" onclick="wToggleTask('${t.id}',event)">
+      <div class="task-check ${t.done?'checked':''}" id="chk-${t.id}" data-act="toggleTask" data-id="${escHtml(t.id)}">
         ${t.done?'<i class="ph-fill ph-check" style="font-size:11px"></i>':''}
       </div>
       <div class="task-body">
-        <div class="task-title" onclick="openTaskModal(wGetTask('${t.id}'))">${escHtml(t.title)}</div>
+        <div class="task-title" data-act="openTask" data-id="${escHtml(t.id)}">${escHtml(t.title)}</div>
         <div class="task-meta">
           <span class="task-badge"><i class="ph-fill ${pIcons[t.priority]}" style="font-size:11px"></i> ${pLabels[t.priority]}</span>
           <span class="task-badge"><i class="ph ph-folder-simple" style="font-size:11px"></i> ${escHtml(t.category)}</span>
@@ -802,7 +763,7 @@ function renderTasks() {
         <div class="task-date">${relDate(t.createdAt)}</div>
       </div>
       <div class="task-actions">
-        <button class="task-action-btn" onclick="openTaskModal(wGetTask('${t.id}'))"><i class="ph ph-pencil-simple" style="font-size:14px"></i></button>
+        <button class="task-action-btn" data-act="openTask" data-id="${escHtml(t.id)}"><i class="ph ph-pencil-simple" style="font-size:14px"></i></button>
         ${settings.currentSort==='manual'?'<div class="task-drag-handle" title="Déplacer"><i class="ph ph-dots-six-vertical" style="font-size:16px"></i></div>':''}
       </div>
     </div>`;
@@ -855,8 +816,8 @@ function renderMatrix(filtered) {
       <div class="quad-head"><i class="ph ${QUADRANTS[k].icon}"></i> <b>${QUADRANTS[k].label}</b> <span class="quad-count">${items.length}</span>
         <div class="quad-hint">${QUADRANTS[k].hint}</div></div>
       <div class="quad-list" data-q="${k}">${items.map(t => `
-        <div class="quad-item ${t.priority}" data-id="${t.id}" onclick="openTaskModal(wGetTask('${t.id}'))">
-          <div class="task-check" onclick="event.stopPropagation();wToggleTask('${t.id}',event)" id="chk-${t.id}"></div>
+        <div class="quad-item ${t.priority}" data-id="${t.id}" data-act="openTask" data-id="${escHtml(t.id)}">
+          <div class="task-check" data-act="toggleTask" data-id="${escHtml(t.id)}" id="chk-${t.id}"></div>
           <div class="quad-item-body"><div class="quad-item-title">${escHtml(t.title)}</div>
             ${t.dueDate ? dueBadge(t) : ''}${t.subtasks?.length ? `<span class="task-badge"><i class="ph ph-check-square-offset" style="font-size:11px"></i> ${t.subtasks.filter(s=>s.done).length}/${t.subtasks.length}</span>` : ''}
           </div>
@@ -923,19 +884,6 @@ window.wToggleTask = async (id, event) => {
 };
 
 const RECURRENCE_LABELS = { daily:'Quotidienne', weekdays:'Lun → ven', weekly:'Hebdo', monthly:'Mensuelle' };
-
-function nextOccurrenceDate(key, rec) {
-  if (rec === 'daily') return addDays(key, 1);
-  if (rec === 'weekly') return addDays(key, 7);
-  if (rec === 'weekdays') { let k = addDays(key, 1); while ([0,6].includes(parseKey(k).getDay())) k = addDays(k, 1); return k; }
-  if (rec === 'monthly') {
-    const d = parseKey(key), day = d.getDate();
-    const n = new Date(d.getFullYear(), d.getMonth() + 1, 1);
-    n.setDate(Math.min(day, new Date(n.getFullYear(), n.getMonth() + 1, 0).getDate()));
-    return dateKey(n);
-  }
-  return null;
-}
 
 // Quand une tâche récurrente est cochée, on crée la suivante (la tâche faite reste dans l'historique).
 // Le marqueur spawnedNext évite les doublons si on décoche puis recoche.
@@ -1235,7 +1183,7 @@ function setNoteEditorTab(tab) {
   document.getElementById('editorTabPreview').classList.toggle('active', tab==='preview');
   const ta = document.getElementById('noteContentInput');
   const prev = document.getElementById('notePreview');
-  if (tab==='preview') { ta.style.display='none'; prev.style.display='block'; prev.innerHTML = window.marked ? marked.parse(ta.value||'') : escHtml(ta.value); }
+  if (tab==='preview') { ta.style.display='none'; prev.style.display='block'; prev.innerHTML = safeMarkdown(ta.value); }
   else { ta.style.display='block'; prev.style.display='none'; }
 }
 document.getElementById('editorTabWrite').addEventListener('click', () => setNoteEditorTab('write'));
@@ -1256,7 +1204,7 @@ function collectNoteFromModal() {
     checklist,
     taskMeta: existing ? existing.taskMeta || null : null,
     createdAt: existing ? existing.createdAt : todayStr(),
-    updatedAt: todayStr()
+    updatedAt: nowIso()
   };
 }
 
@@ -1305,8 +1253,8 @@ function renderNotes() {
   empty.style.display = 'none';
   list.innerHTML = filtered.map(n => {
     const preview = n.content ? n.content.replace(/[#*`_\[\]!]/g,'').slice(0,90) : '';
-    return `<div class="note-card note-color-${n.color||'default'} ${n.pinned?'pinned':''}" onclick="openNoteModal(getNoteById('${n.id}'))">
-      <button class="note-convert-btn" title="Transformer en tâche" aria-label="Transformer en tâche" onclick="event.stopPropagation();convertNoteToTask('${n.id}')"><i class="ph ph-check-square"></i></button>
+    return `<div class="note-card note-color-${n.color||'default'} ${n.pinned?'pinned':''}" data-act="openNote" data-id="${escHtml(n.id)}">
+      <button class="note-convert-btn" title="Transformer en tâche" aria-label="Transformer en tâche" data-act="noteToTask" data-id="${escHtml(n.id)}"><i class="ph ph-check-square"></i></button>
       <div class="note-title">${escHtml(n.title)}</div>
       ${preview?`<div class="note-preview">${escHtml(preview)}${n.content.length>90?'…':''}</div>`:''}
       ${cardChecklistHtml('note', n, n.checklist)}
@@ -1551,15 +1499,15 @@ function agendaItemsFor(key) {
 function agendaItemHtml(it, compact = false) {
   const time = it.allDay ? '' : `<span class="ag-time">${it.start}${compact ? '' : ' – ' + it.end}</span>`;
   if (it.kind === 'task') {
-    return `<div class="ag-item ag-task ${it.priority} ${it.done ? 'done' : ''}" onclick="openTaskModal(wGetTask('${it.id}'))">
-      <span class="ag-check ${it.done ? 'checked' : ''}" onclick="event.stopPropagation();wToggleTask('${it.id}',event)">${it.done ? '<i class="ph-fill ph-check"></i>' : ''}</span>
+    return `<div class="ag-item ag-task ${it.priority} ${it.done ? 'done' : ''}" data-act="openTask" data-id="${escHtml(it.id)}">
+      <span class="ag-check ${it.done ? 'checked' : ''}" data-act="toggleTask" data-id="${escHtml(it.id)}">${it.done ? '<i class="ph-fill ph-check"></i>' : ''}</span>
       ${time}<span class="ag-title">${escHtml(it.title)}</span>${it.recurrence && !compact ? '<i class="ph ph-repeat ag-icon"></i>' : ''}
     </div>`;
   }
   const loc = !compact && it.location ? `<span class="ag-loc"><i class="ph ph-map-pin"></i> ${escHtml(it.location)}</span>` : '';
   if (!it.link) {
     // Agenda du téléphone : un appui ouvre l'app Agenda au bon jour
-    return `<div class="ag-item ag-event" onclick="wOpenPhoneCal(${Number(it.startMs) || 0})" title="Ouvrir dans l'agenda">
+    return `<div class="ag-item ag-event" data-act="openPhoneCal" data-ms="${Number(it.startMs) || 0}" title="Ouvrir dans l'agenda">
       <i class="ph ph-calendar-blank ag-icon"></i>${time}<span class="ag-title">${escHtml(it.title)}</span>${loc}
     </div>`;
   }
@@ -1586,17 +1534,17 @@ function renderAgenda() {
     let html = '';
     if (overdue.length) {
       html += `<div class="ag-section overdue"><div class="section-title"><i class="ph ph-warning"></i> En retard (${overdue.length})</div>
-        ${overdue.map(t => `<div class="ag-item ag-task ${t.priority}" onclick="openTaskModal(wGetTask('${t.id}'))">
-          <span class="ag-check" onclick="event.stopPropagation();wToggleTask('${t.id}',event)"></span>
+        ${overdue.map(t => `<div class="ag-item ag-task ${t.priority}" data-act="openTask" data-id="${escHtml(t.id)}">
+          <span class="ag-check" data-act="toggleTask" data-id="${escHtml(t.id)}"></span>
           <span class="ag-title">${escHtml(t.title)}</span><span class="ag-time">${fmtDayShort(t.dueDate)}</span>
-          <button class="ag-mini-btn" title="Reporter à aujourd'hui" onclick="event.stopPropagation();wRescheduleToday('${t.id}')"><i class="ph ph-arrow-bend-down-right"></i> Aujourd'hui</button>
+          <button class="ag-mini-btn" title="Reporter à aujourd'hui" data-act="rescheduleToday" data-id="${escHtml(t.id)}"><i class="ph ph-arrow-bend-down-right"></i> Aujourd'hui</button>
         </div>`).join('')}</div>`;
     }
     html += `<div class="ag-section"><div class="section-title"><i class="ph ph-sun-horizon"></i> Dans la journée</div>
       ${allDay.length ? allDay.map(i => agendaItemHtml(i)).join('') : '<div class="ag-empty">Rien sans horaire.</div>'}</div>`;
     html += `<div class="ag-section"><div class="section-title"><i class="ph ph-clock"></i> Horaires</div>
       ${timed.length ? `<div class="ag-timeline">${timed.map(i => agendaItemHtml(i)).join('')}</div>` : '<div class="ag-empty">Aucun créneau planifié.</div>'}</div>`;
-    html += `<button class="btn-ghost ag-add" onclick="openTaskModal(null,'${key}')"><i class="ph ph-plus"></i> Planifier une tâche ce jour</button>`;
+    html += `<button class="btn-ghost ag-add" data-act="newTaskOn" data-date="${key}"><i class="ph ph-plus"></i> Planifier une tâche ce jour</button>`;
     body.innerHTML = html;
     return;
   }
@@ -1606,10 +1554,10 @@ function renderAgenda() {
     body.innerHTML = `<div class="ag-week">${Array.from({ length: 7 }, (_, i) => {
       const key = addDays(s, i), d = parseKey(key), items = agendaItemsFor(key);
       return `<div class="ag-day ${key === today ? 'today' : ''}">
-        <div class="ag-day-head" onclick="wAgendaGoDay('${key}')">
+        <div class="ag-day-head" data-act="agendaDay" data-date="${key}">
           <span class="ag-dow">${d.toLocaleDateString('fr-FR', { weekday:'short' })}</span>
           <span class="ag-dnum">${d.getDate()}</span>
-          <button class="ag-mini-btn" title="Ajouter une tâche" onclick="event.stopPropagation();openTaskModal(null,'${key}')"><i class="ph ph-plus"></i></button>
+          <button class="ag-mini-btn" title="Ajouter une tâche" data-act="newTaskOn" data-date="${key}"><i class="ph ph-plus"></i></button>
         </div>
         <div class="ag-day-body">${items.length ? items.map(it => agendaItemHtml(it, true)).join('') : '<div class="ag-empty">—</div>'}</div>
       </div>`;
@@ -1626,7 +1574,7 @@ function renderAgenda() {
     ${Array.from({ length: 42 }, (_, i) => {
       const key = addDays(start, i), items = agendaItemsFor(key);
       const shown = items.slice(0, 3);
-      return `<div class="ag-cell ${key.slice(0, 7) !== month ? 'other' : ''} ${key === today ? 'today' : ''}" onclick="wAgendaGoDay('${key}')">
+      return `<div class="ag-cell ${key.slice(0, 7) !== month ? 'other' : ''} ${key === today ? 'today' : ''}" data-act="agendaDay" data-date="${key}">
         <div class="ag-cell-num">${parseKey(key).getDate()}</div>
         ${shown.map(it => `<div class="ag-chip ${it.kind} ${it.done ? 'done' : ''} ${it.priority || ''}">${it.allDay ? '' : it.start + ' '}${escHtml(it.title)}</div>`).join('')}
         ${items.length > 3 ? `<div class="ag-more">+${items.length - 3}</div>` : ''}
@@ -2009,7 +1957,7 @@ function taskToNoteData(task) {
     pinned: task.noteMeta?.pinned || false,
     taskMeta,
     createdAt: task.createdAt,
-    updatedAt: todayStr()
+    updatedAt: nowIso()
   });
 }
 
@@ -2250,17 +2198,17 @@ async function applyBackupData(data, { mode = 'replace', withSettings = false } 
     return [...current, ...incoming.filter(x => !ids.has(x.id))];
   };
   if (Array.isArray(data.tasks)) {
-    const inc = data.tasks.map(normalizeTask);
+    const inc = data.tasks.map(normalizeTask).filter(x => !x.deletedAt);
     tasks = mode === 'merge' ? merge(tasks, inc) : inc;
     await dbReplaceAll('tasks', tasks);
   }
   if (Array.isArray(data.notes)) {
-    const inc = data.notes.map(normalizeNote);
+    const inc = data.notes.map(normalizeNote).filter(x => !x.deletedAt);
     notes = mode === 'merge' ? merge(notes, inc) : inc;
     await dbReplaceAll('notes', notes);
   }
   if (Array.isArray(data.sessions)) {
-    const inc = data.sessions.map(normalizeSession);
+    const inc = data.sessions.map(normalizeSession).filter(x => !x.deletedAt);
     sessions = mode === 'merge' ? merge(sessions, inc) : inc;
     await dbReplaceAll('sessions', sessions);
   }
@@ -2362,9 +2310,9 @@ function renderBackupSettings() {
         <div class="backup-date">${fmtBackupDate(bk.createdAt)}</div>
         <div class="backup-meta">${BACKUP_REASONS[bk.reason] || bk.reason} · ${bk.counts.tasks} tâches · ${bk.counts.notes} notes</div>
       </div>
-      <button class="task-action-btn" title="Restaurer" onclick="wRestoreBackup('${bk.id}', this)"><i class="ph ph-arrow-counter-clockwise"></i></button>
-      <button class="task-action-btn" title="Télécharger" onclick="wDownloadBackup('${bk.id}')"><i class="ph ph-download-simple"></i></button>
-      <button class="task-action-btn" title="Supprimer" onclick="wDeleteBackup('${bk.id}')"><i class="ph ph-trash"></i></button>
+      <button class="task-action-btn" title="Restaurer" data-act="backupRestore" data-id="${escHtml(bk.id)}"><i class="ph ph-arrow-counter-clockwise"></i></button>
+      <button class="task-action-btn" title="Télécharger" data-act="backupDownload" data-id="${escHtml(bk.id)}"><i class="ph ph-download-simple"></i></button>
+      <button class="task-action-btn" title="Supprimer" data-act="backupDelete" data-id="${escHtml(bk.id)}"><i class="ph ph-trash"></i></button>
     </div>`).join('');
 }
 // Restauration en deux temps : 1er appui = « Confirmer ? », 2e appui = restaure
@@ -2640,9 +2588,9 @@ function openSyncConfigModal() {
         value="${GDRIVE.CLIENT_ID}" style="font-size:13px;padding:8px 10px;margin-bottom:8px">
       <div style="display:flex;gap:6px">
         <button class="btn-primary" style="flex:1;font-size:13px;padding:9px"
-          onclick="saveClientId()"><i class="ph ph-check"></i> Enregistrer</button>
+          data-act="saveClientId"><i class="ph ph-check"></i> Enregistrer</button>
         <button class="btn-ghost" style="padding:9px 12px;font-size:13px"
-          onclick="document.getElementById('syncConfigInline').remove()"><i class="ph ph-x"></i></button>
+          data-act="closeSyncInline"><i class="ph ph-x"></i></button>
       </div>
       <div style="font-size:.65rem;color:var(--text-3);margin-top:8px;line-height:1.6">
         Crée un projet sur <strong>console.cloud.google.com</strong>,<br>
@@ -2934,6 +2882,43 @@ function initExternalInputs() {
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') gtasksAutoImport(); });
   }
 }
+
+// ===================== ACTIONS (data-act) =====================
+// Les boutons générés en HTML portent data-act="<action>" au lieu d'un onclick en ligne :
+// la politique de sécurité (CSP) interdit les scripts en ligne. Un seul écouteur ici ;
+// seul l'élément data-act le plus proche du clic agit (équivalent de l'ancien stopPropagation).
+const ACTIONS = {
+  noop: () => {},
+  accent: d => selectAccentPreset(Number(d.i)),
+  tagFilter: d => toggleTagFilter(d.tag),
+  editSubToggle: d => wToggleEditSub(d.kind, Number(d.i)),
+  editSubEdit: d => wEditSubInline(d.kind, Number(d.i)),
+  editSubRemove: d => wRemoveEditSub(d.kind, Number(d.i)),
+  cardSub: (d, e) => wToggleCardSub(d.kind, d.owner, d.sub, e),
+  cardExpand: d => wToggleCardExpand(d.key),
+  toggleTask: (d, e) => wToggleTask(d.id, e),
+  openTask: d => openTaskModal(wGetTask(d.id)),
+  openNote: d => openNoteModal(getNoteById(d.id)),
+  noteToTask: d => convertNoteToTask(d.id),
+  openPhoneCal: d => wOpenPhoneCal(Number(d.ms) || 0),
+  rescheduleToday: d => wRescheduleToday(d.id),
+  newTaskOn: d => openTaskModal(null, d.date),
+  agendaDay: d => wAgendaGoDay(d.date),
+  backupRestore: (d, e, el) => wRestoreBackup(d.id, el),
+  backupDownload: d => wDownloadBackup(d.id),
+  backupDelete: d => wDeleteBackup(d.id),
+  saveClientId: () => saveClientId(),
+  closeSyncInline: () => document.getElementById('syncConfigInline')?.remove(),
+  clickId: d => document.getElementById(d.target)?.click(),
+  closeModal: d => closeModal(d.modal),
+};
+document.addEventListener('click', e => {
+  const el = e.target.closest?.('[data-act]');
+  if (!el) return;
+  const fn = ACTIONS[el.dataset.act];
+  if (fn) fn(el.dataset, e, el);
+  else console.warn('[actions] inconnue :', el.dataset.act);
+});
 
 async function initApp() {
   if (window.dayjs) { dayjs.extend(window.dayjs_plugin_relativeTime); dayjs.locale('fr'); }

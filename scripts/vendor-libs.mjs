@@ -25,6 +25,7 @@ const SCRIPTS = [
   ['idb',             'build/umd.js',                'idb.umd.js'],
   ['sortablejs',      'Sortable.min.js',             'sortable.min.js'],
   ['marked',          'marked.min.js',               'marked.min.js'],
+  ['dompurify',       'dist/purify.min.js',          'purify.min.js'],
   ['chart.js',        'dist/chart.umd.js',           'chart.umd.min.js'],
   ['dayjs',           'dayjs.min.js',                'dayjs.min.js'],
   ['dayjs',           'locale/fr.js',                'dayjs-locale-fr.js'],

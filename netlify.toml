@@ -9,6 +9,12 @@
     X-Frame-Options        = "DENY"
     X-Content-Type-Options = "nosniff"
     Referrer-Policy        = "strict-origin-when-cross-origin"
+    Permissions-Policy     = "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"
+    # CSP : scripts uniquement servis par l'app (vendor/, aucun CDN ni script en ligne) + connexion Google.
+    # Les styles en ligne restent permis (attributs style= générés par l'app et Chart.js).
+    # Pas de <meta> CSP dans index.html : l'app Android (Capacitor) injecte son pont natif en script en ligne.
+    # Pour ajouter un service externe : le déclarer ici ET dans scripts/check-offline.mjs.
+    Content-Security-Policy = "default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob: data: https://cdn.freesound.org; connect-src 'self' https://www.googleapis.com https://tasks.googleapis.com https://accounts.google.com/gsi/ https://cdn.freesound.org; frame-src https://accounts.google.com/gsi/; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
 
 [[headers]]
   for = "/sw.js"
@@ -24,6 +30,11 @@
 
 [[headers]]
   for = "/style.css"
+  [headers.values]
+    Cache-Control = "public, max-age=86400"
+
+[[headers]]
+  for = "/core.js"
   [headers.values]
     Cache-Control = "public, max-age=86400"
 

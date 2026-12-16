@@ -14,6 +14,30 @@ Le tag `vX.Y.Z` et la release GitHub sont créés automatiquement.
 
 ## [Non publié]
 
+## [3.5.0] - 2026-12-16
+
+Version « sûr et fiable » : rien de neuf à l'écran, mais des notes sans risque, une politique de sécurité stricte,
+des données prêtes pour la synchro entre appareils et des tests automatiques sur chaque PR.
+
+### Sécurité
+- **Notes** : l'aperçu Markdown est nettoyé par DOMPurify. Une note importée ou restaurée depuis Drive ne peut plus
+  exécuter de script.
+- **Politique de sécurité du contenu (CSP)** sur la PWA : seuls les scripts de l'app et la connexion Google peuvent
+  s'exécuter, plus aucun script en ligne. En-tête `Permissions-Policy` ajouté (caméra, micro, position refusés).
+
+### Modifié
+- Chaque tâche, note et session garde l'heure exacte de sa dernière modification (`updatedAt`), et non plus le seul
+  jour. C'est ce qui dira quelle version garder quand le téléphone et l'ordinateur seront synchronisés.
+- Suppression logique : une tâche ou une note supprimée reste marquée comme telle pendant 30 jours (invisible
+  partout), puis est effacée pour de bon. « Annuler » fonctionne comme avant.
+- Base locale en version 3, avec des migrations numérotées : les données existantes sont reprises et horodatées
+  automatiquement à la première ouverture.
+- Le cœur sans interface (dates, récurrence, matrice, import) est sorti dans `core.js`.
+
+### Technique
+- Tests unitaires (Vitest, 25 tests) et tests de bout en bout dans un navigateur (Playwright, 7 parcours) lancés par la
+  CI sur chaque PR. `npm start` sert l'app en local avec la même CSP que Netlify.
+
 ## [3.4.0] - 2026-12-16
 
 ### Modifié
@@ -112,7 +136,8 @@ Première version publiée de Zenith (reprise de Pomotaskv1, réorganisée en pl
 - Import / export JSON avec validation, sauvegarde et restauration sur Google Drive.
 - PWA installable et utilisable hors ligne (Service Worker).
 
-[Non publié]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.4.0...HEAD
+[Non publié]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.5.0...HEAD
+[3.5.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.4.0...v3.5.0
 [3.4.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.3.0...v3.4.0
 [3.3.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.2.0...v3.3.0
 [3.2.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.1.0...v3.2.0

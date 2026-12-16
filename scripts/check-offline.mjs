@@ -7,7 +7,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const FILES = ['index.html', 'app.js', 'sounds.js', 'sw.js', 'style.css', 'manifest.json'];
+const FILES = ['index.html', 'core.js', 'app.js', 'sounds.js', 'sw.js', 'style.css', 'manifest.json'];
 const ALLOWED = [
   /^accounts\.google\.com$/, /^(www|tasks)\.googleapis\.com$/,  // API Google
   /^github\.com$/,                                              // lien « Nouveautés »

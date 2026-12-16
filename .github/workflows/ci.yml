@@ -18,3 +18,9 @@ jobs:
         run: npm run check
       - name: vendor/ à jour avec package.json
         run: npm run vendor -- --check
+      - name: Tests unitaires (Vitest)
+        run: npm test
+      - name: Navigateur pour les tests de bout en bout
+        run: npx playwright install --with-deps chromium
+      - name: Tests de bout en bout (Playwright, avec la CSP de production)
+        run: npm run test:e2e

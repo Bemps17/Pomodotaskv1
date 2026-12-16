@@ -76,6 +76,24 @@ La version courante est dans `package.json` (affichée aussi dans Paramètres). 
 
 `npm run check` vérifie la syntaxe JS, que tous les fichiers annoncent la même version et qu'aucun CDN n'est utilisé (lancé aussi par la CI sur chaque PR).
 
+## 🧪 Tests
+
+- `npm test` : tests unitaires (Vitest) du cœur sans interface `core.js` : dates, récurrence, matrice, normalisation,
+  fusion pour la synchro, validation d'import, Markdown sûr.
+- `npm run test:e2e` : parcours dans un vrai navigateur (Playwright) : démarrage, création, suppression, annulation,
+  migration de la base, aperçu Markdown piégé. L'app est servie par `scripts/serve.mjs` avec la même CSP que Netlify.
+  En local, une seule fois : `npx playwright install chromium`.
+- `npm start` sert l'app sur http://localhost:4173 avec la CSP de production.
+
+## 🔒 Sécurité et données
+
+- **CSP** (`netlify.toml`) : scripts servis uniquement par l'app, plus la connexion Google. Aucun `onclick` en ligne :
+  les boutons générés portent `data-act="…"`, traité par un seul écouteur (`ACTIONS` dans `app.js`).
+  Pour ajouter un service externe : le déclarer dans la CSP et dans `scripts/check-offline.mjs`.
+- **Notes** : l'aperçu Markdown passe par DOMPurify (`safeMarkdown` dans `core.js`).
+- **Synchro à venir** : chaque tâche, note et session porte `updatedAt` (horodatage ISO) et `deletedAt` (suppression
+  logique, effacée pour de bon après 30 jours). La base IndexedDB évolue par migrations numérotées (`DB_MIGRATIONS`).
+
 ## 📦 Bibliothèques (sans CDN)
 
 Toutes les bibliothèques, polices et icônes sont servies par l'app depuis `vendor/` : rien n'est chargé depuis un CDN,
@@ -101,7 +119,7 @@ dans `AMBIENCES`, `ALARMS` ou `UI_SOUNDS` : les boutons et la liste des alarmes 
 | Dates | Day.js (fr) |
 | Animations | Anime.js, canvas-confetti |
 | Graphiques | Chart.js 4 |
-| Markdown | Marked.js |
+| Markdown | Marked.js + DOMPurify |
 | Drag & Drop | SortableJS |
 | Audio | Web Audio API natif, banque de sons `sounds.js` |
 | Polices / icônes | Syne, DM Sans (Fontsource), Phosphor Icons — servies depuis `vendor/` |
@@ -112,12 +130,14 @@ dans `AMBIENCES`, `ALARMS` ou `UI_SOUNDS` : les boutons et la liste des alarmes 
 ```
 zenith/
 ├── index.html          ← Structure de l'app
+├── core.js             ← Cœur sans interface (dates, données, récurrence…), testé
 ├── app.js              ← Logique de l'app
 ├── sounds.js           ← Banque de sons (ambiances, alarmes, sons d'interface, voix)
 ├── style.css
 ├── sw.js               ← Service Worker (précache app + vendor/)
 ├── vendor/             ← Bibliothèques, polices et icônes locales (npm run vendor)
-├── scripts/            ← version, vendor, build web, vérifications
+├── scripts/            ← version, vendor, build web, serveur local, vérifications
+├── tests/              ← Vitest (core) et Playwright (tests/e2e)
 ├── android/            ← Projet Capacitor (APK)
 └── icon-*.png, manifest.json, netlify.toml…
 ```
