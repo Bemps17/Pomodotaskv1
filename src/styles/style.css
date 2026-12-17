@@ -226,7 +226,7 @@ input, textarea, select {
 #content { flex: 1; overflow: hidden; position: relative; }
 .tab-panel {
   position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden;
-  padding: var(--space-2) var(--page-x) calc(var(--space-8) + var(--nav-h)); display: none;
+  padding: var(--space-2) var(--page-x) calc(var(--nav-h) + var(--safe-bottom) + 96px); display: none;
   -webkit-overflow-scrolling: touch;
 }
 .tab-panel.active { display: block; }

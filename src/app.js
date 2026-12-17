@@ -14,7 +14,7 @@ import {
   uid, dateKey, todayStr, parseKey, addDays, nowIso, escHtml,
   normalizeChecklist, normalizeTask, normalizeNote, normalizeSession,
   isExpiredTombstone, validateImportData, autoQuadrant, nextOccurrenceDate, safeMarkdown,
-  parseQuickAdd, parseSyncFile, buildSyncFile, mergeSync, planReminders, morningSummary, snoozeTarget, accentFromHex, resolveTheme, todayPlan, greeting, postponeToTomorrow, pickFocusTask
+  parseQuickAdd, parseSyncFile, buildSyncFile, mergeSync, planReminders, morningSummary, snoozeTarget, accentFromHex, resolveTheme, todayPlan, greeting, postponeToTomorrow, pickFocusTask, onAccentColor
 } from './core';
 import { SoundBank } from './sounds.js';
 import { APP_VERSION, IS_NATIVE, NativePlugins, PHONE_CAL } from './platform/native.js';
@@ -224,6 +224,8 @@ function applyAccent(presetIdx) {
   document.documentElement.style.setProperty('--accent-h', h);
   document.documentElement.style.setProperty('--accent-s', s + '%');
   document.documentElement.style.setProperty('--accent-l', l + '%');
+  // Texte posé sur l'accent : blanc ou encre sombre selon le meilleur contraste
+  document.documentElement.style.setProperty('--on-accent', onAccentColor(h, s, l));
   document.querySelectorAll('.accent-preset').forEach(el => {
     el.classList.toggle('active', el.dataset.i === String(presetIdx));
   });

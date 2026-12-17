@@ -16,6 +16,11 @@ Le tag `vX.Y.Z` et la release GitHub sont créés automatiquement.
 
 ## [4.4.0] - 2026-12-17
 
+### Corrigé
+- **Texte lisible sur la couleur d'accent** : blanc ou encre sombre choisi automatiquement selon le meilleur
+  contraste (le blanc sur l'orange ne faisait que ~2,8:1), y compris avec Material You.
+- Les listes défilent assez loin pour que le bouton + ne cache plus le dernier élément.
+
 ### Ajouté — UX mobile
 - **Gestes sur les cartes** (Tâches et Aujourd'hui) : glisser à droite = terminer, à gauche = reporter à demain
   (seuil ≈ 35 % de la largeur, fond coloré + icône, « Annuler » dans le toast). Le défilement vertical, l'appui long
