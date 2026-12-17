@@ -34,6 +34,7 @@ const readStore = (page, store) => page.evaluate(store => new Promise((resolve, 
 
 async function addTask(page, title) {
   await page.locator('#fabBtn').click();
+  await page.locator('#asstManualBtn').click();   // le + ouvre l'assistant (v4.5)
   await page.locator('#taskTitleInput').fill(title);
   await page.locator('#saveTaskBtn').click();
   await expect(page.locator('#taskList')).toContainText(title);

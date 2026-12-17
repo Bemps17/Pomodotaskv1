@@ -1596,3 +1596,46 @@ input[type="checkbox"], input[type="radio"] { width:20px; height:20px; accent-co
 .search-bar input { min-width:0; width:100%; }
 .note-footer { flex-wrap:wrap; min-width:0; }
 .note-date { white-space:normal; min-width:0; overflow-wrap:anywhere; }
+
+/* ===== ASSISTANT (bouton +) ===== */
+.asst-chat { display:flex; flex-direction:column; gap:8px; min-width:0; }
+.asst-chat:empty { display:none; }
+.asst-bubble { display:flex; gap:8px; align-items:flex-start; max-width:88%; min-width:0; padding:9px 12px; border-radius:var(--shape-md); font-size:var(--fs-sm); line-height:1.4; }
+.asst-bubble span { min-width:0; overflow-wrap:anywhere; }
+.asst-bubble.user { align-self:flex-end; background:var(--accent); color:var(--on-accent); border-bottom-right-radius:6px; }
+.asst-bubble.assistant { align-self:flex-start; background:var(--surface); border:1px solid var(--border); border-bottom-left-radius:6px; }
+.asst-bubble.assistant .ph { color:var(--accent); flex-shrink:0; margin-top:2px; }
+.asst-bubble.busy span { color:var(--text-2); }
+.asst-composer { margin-top:12px; min-width:0; }
+.asst-input { width:100%; min-height:84px; resize:vertical; line-height:1.45; box-sizing:border-box; }
+.asst-actions { display:flex; gap:8px; margin-top:8px; min-width:0; }
+.asst-mic, .asst-send { flex:1 1 0; min-width:0; min-height:var(--touch); display:inline-flex; align-items:center; justify-content:center; gap:8px; }
+.asst-mic span, .asst-send span, .asst-create span, .asst-manual span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.asst-mic { border:1px solid var(--border); background:var(--surface); color:var(--text-1); border-radius:var(--shape-full); font:inherit; font-weight:600; cursor:pointer; padding:0 14px; }
+.asst-mic .ph { font-size:18px; color:var(--accent); flex-shrink:0; }
+.asst-mic.recording { background:var(--danger); border-color:var(--danger); color:var(--on-accent); animation:asstPulse 1.2s ease-in-out infinite; }
+.asst-mic.recording .ph { color:var(--on-accent); }
+.asst-mic.is-busy { opacity:.7; cursor:progress; }
+@keyframes asstPulse { 50% { box-shadow:0 0 0 6px color-mix(in srgb, var(--danger) 30%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .asst-mic.recording { animation:none; } }
+.asst-send:disabled { opacity:.45; }
+.asst-hint { font-size:var(--fs-xs); color:var(--text-3); margin-top:6px; line-height:1.5; overflow-wrap:anywhere; }
+.asst-preview { display:flex; flex-direction:column; gap:10px; margin-top:14px; min-width:0; }
+.asst-preview:empty { display:none; }
+.asst-preview-title { font-size:var(--fs-xs); font-weight:700; color:var(--text-3); text-transform:uppercase; letter-spacing:.6px; }
+.asst-card { background:var(--surface); border:1px solid var(--border); border-radius:var(--shape-md); padding:12px; display:flex; flex-direction:column; gap:8px; min-width:0; overflow:hidden; }
+.asst-card-head { display:flex; gap:8px; align-items:center; min-width:0; }
+.asst-title { flex:1; min-width:0; font-weight:600; }
+.asst-del, .asst-sub-del { flex-shrink:0; }
+.asst-fields { display:grid; grid-template-columns:minmax(0,1.4fr) minmax(0,1fr); gap:6px; }
+.asst-fields select { grid-column:1 / -1; }
+.asst-fields .input { min-width:0; padding-inline:10px; font-size:var(--fs-sm); min-height:var(--touch); }
+.asst-meta { display:flex; gap:6px; align-items:center; font-size:var(--fs-xs); color:var(--text-2); min-width:0; }
+.asst-meta span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.asst-subs { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:4px; min-width:0; }
+.asst-subs li { display:flex; gap:6px; align-items:center; min-width:0; }
+.asst-subs li > .ph { flex-shrink:0; color:var(--text-3); }
+.asst-sub { flex:1; min-width:0; padding:6px 8px; font-size:var(--fs-sm); }
+.asst-add-sub { align-self:flex-start; display:inline-flex; gap:6px; align-items:center; background:none; border:1px dashed var(--border); color:var(--text-2); border-radius:var(--shape-full); padding:6px 12px; font:inherit; font-size:var(--fs-xs); cursor:pointer; min-height:var(--touch); }
+.asst-footer { display:flex; gap:8px; margin-top:14px; min-width:0; position:sticky; bottom:0; background:var(--bg-elevated); padding-block:var(--space-2); z-index:1; }   /* « Créer » toujours à portée */
+.asst-footer > button { flex:1 1 0; min-width:0; min-height:var(--touch); display:inline-flex; align-items:center; justify-content:center; gap:8px; }

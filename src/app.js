@@ -22,7 +22,7 @@ import { registerPwa } from './platform/pwa.js';
 import { haptic, setHapticsEnabled } from './platform/haptics.js';
 import { initKeyboard } from './platform/keyboard.js';
 import { showToast, showUndoToast } from './ui/toast.js';
-import { groqConfig, smartParse, groqChat } from './ai/groq.js';
+import { groqConfig, smartParse, groqChat, assistantPlan, transcribe } from './ai/groq.js';
 import { findSyncFile, readSyncFile, writeSyncFile } from './sync/drive.js';
 
 // Animations et confettis : désactivés (undefined) si le système demande moins d'animations
@@ -510,11 +510,219 @@ const toggleTagFilter = (tag) => {
 // ===================== FAB =====================
 document.getElementById('fabBtn').addEventListener('click', () => {
   if (anime) anime({ targets:'#fabBtn', rotate:[0,90,0], duration:350, easing:'easeOutBack' });
-  if (settings.activeTab === 'today') openTaskModal(null, todayStr());
-  else if (settings.activeTab === 'tasks') openTaskModal();
-  else if (settings.activeTab === 'agenda') openTaskModal(null, agendaState.date);
+  if (settings.activeTab === 'today') openAssistant(todayStr());
+  else if (settings.activeTab === 'tasks') openAssistant();
+  else if (settings.activeTab === 'agenda') openAssistant(agendaState.date);
   else if (settings.activeTab === 'notes') openNoteModal();
 });
+
+// ===================== ASSISTANT (bouton +) =====================
+// On dicte ou on écrit librement ; Groq découpe en tâches + sous-tâches (ménage → aspirateur, lave-vaisselle),
+// devine date, heure, priorité et case de la matrice, et pose au plus 2 questions de précision.
+// Aperçu modifiable avant de créer. Sans clé ou hors ligne : découpage local (localPlan).
+const ASST_MAX_QUESTIONS = 2;
+const asst = { history: [], plan: null, questions: 0, presetDate: null, busy: false, source: 'local', rec: null };
+
+function openAssistant(presetDate = null) {
+  Object.assign(asst, { history: [], plan: null, questions: 0, presetDate, busy: false });
+  document.getElementById('asstInput').value = '';
+  renderAssistant();
+  openModal('assistantModal');
+  // Le champ prend le focus : le clavier s'ouvre avec son micro (dictée Google) à portée de pouce
+  setTimeout(() => document.getElementById('asstInput').focus({ preventScroll: true }), 90);
+}
+function asstCategories() { return taskCategories(); }
+function renderAssistant() {
+  const chat = document.getElementById('asstChat');
+  chat.innerHTML = asst.history.map(t => `<div class="asst-bubble ${t.role}">${t.role === 'assistant' ? '<i class="ph ph-sparkle" aria-hidden="true"></i>' : ''}<span>${escHtml(t.content)}</span></div>`).join('')
+    + (asst.busy ? '<div class="asst-bubble assistant busy"><i class="ph ph-sparkle" aria-hidden="true"></i><span>Je réfléchis…</span></div>' : '');
+  const input = document.getElementById('asstInput');
+  const waitingAnswer = asst.history.at(-1)?.role === 'assistant';
+  input.placeholder = waitingAnswer ? 'Ta réponse…' : asst.plan ? 'Ajouter ou corriger quelque chose…' : 'Dis ou écris ce que tu dois faire… ex. « Ménage demain matin : aspirateur, lave-vaisselle »';
+  document.getElementById('asstSend').disabled = asst.busy || !input.value.trim();
+  document.querySelector('#asstSend span').textContent = waitingAnswer ? 'Répondre' : asst.plan ? 'Mettre à jour' : 'Analyser';
+  const hint = document.getElementById('asstHint');
+  const mic = micMode();
+  document.getElementById('asstMic').style.display = mic ? '' : 'none';
+  hint.textContent = !groqConfig.key
+    ? 'Sans clé Groq (Paramètres › IA Groq), découpage simple : « Titre : élément, élément ». Le micro du clavier marche aussi.'
+    : mic === 'whisper' ? 'Appuie sur Dicter, parle, puis appuie à nouveau. Le micro du clavier Google marche aussi.'
+    : 'Astuce : le micro du clavier Google marche aussi.';
+  renderAssistantPreview();
+}
+function renderAssistantPreview() {
+  const box = document.getElementById('asstPreview');
+  const plan = asst.plan;
+  const create = document.getElementById('asstCreateBtn');
+  if (!plan?.tasks.length) { box.innerHTML = ''; create.style.display = 'none'; return; }
+  const prio = p => ['high', 'med', 'low'].map(v => `<option value="${v}" ${(p || 'med') === v ? 'selected' : ''}>${QA_PRIORITY[v]}</option>`).join('');
+  box.innerHTML = `<div class="asst-preview-title">${plan.tasks.length > 1 ? `${plan.tasks.length} tâches` : 'Aperçu'} · modifie avant de créer</div>` + plan.tasks.map((t, i) => `
+    <div class="asst-card" data-i="${i}">
+      <div class="asst-card-head">
+        <input class="input asst-title" data-f="title" value="" aria-label="Titre de la tâche">
+        <button class="icon-btn asst-del" type="button" data-asst="delTask" data-i="${i}" aria-label="Retirer cette tâche"><i class="ph ph-trash"></i></button>
+      </div>
+      <div class="asst-fields">
+        <input type="date" class="input" data-f="dueDate" aria-label="Date">
+        <input type="time" class="input" data-f="dueTime" aria-label="Heure">
+        <select class="input" data-f="priority" aria-label="Priorité">${prio(t.priority)}</select>
+      </div>
+      ${t.quadrant ? `<div class="asst-meta"><i class="ph ${QUADRANTS[t.quadrant].icon}"></i><span>${QUADRANTS[t.quadrant].label}</span></div>` : ''}
+      <ul class="asst-subs">${t.subtasks.map((st, j) => `
+        <li><i class="ph ph-check-square" aria-hidden="true"></i><input class="input asst-sub" data-j="${j}" aria-label="Sous-tâche ${j + 1}"><button class="icon-btn asst-sub-del" type="button" data-asst="delSub" data-i="${i}" data-j="${j}" aria-label="Retirer"><i class="ph ph-x"></i></button></li>`).join('')}
+      </ul>
+      <button class="asst-add-sub" type="button" data-asst="addSub" data-i="${i}"><i class="ph ph-plus"></i><span>Sous-tâche</span></button>
+    </div>`).join('');
+  // Valeurs posées en JS (jamais dans le HTML) : aucun échappement à gérer
+  box.querySelectorAll('.asst-card').forEach(card => {
+    const t = plan.tasks[Number(card.dataset.i)];
+    card.querySelector('[data-f="title"]').value = t.title;
+    card.querySelector('[data-f="dueDate"]').value = t.dueDate || '';
+    card.querySelector('[data-f="dueTime"]').value = t.dueTime || '';
+    card.querySelectorAll('.asst-sub').forEach(inp => { inp.value = t.subtasks[Number(inp.dataset.j)]; });
+  });
+  create.style.display = '';
+  document.getElementById('asstCreateLabel').textContent = plan.tasks.length > 1 ? `Créer ${plan.tasks.length} tâches` : 'Créer la tâche';
+}
+async function assistantSend() {
+  const input = document.getElementById('asstInput');
+  const text = input.value.trim();
+  if (!text || asst.busy) return;
+  input.value = '';
+  asst.history.push({ role: 'user', content: text });
+  asst.busy = true; renderAssistant();
+  const allowQuestion = asst.questions < ASST_MAX_QUESTIONS;
+  const { plan, source, error } = await assistantPlan(asst.history, { categories: asstCategories(), allowQuestion });
+  asst.busy = false; asst.source = source;
+  if (asst.presetDate) plan.tasks.forEach(t => { if (!t.dueDate) t.dueDate = asst.presetDate; });
+  if (plan.tasks.length) asst.plan = plan;
+  if (source === 'ai' && plan.question && allowQuestion) { asst.questions++; asst.history.push({ role: 'assistant', content: plan.question }); }
+  if (error) showToast({ icon: 'ph-warning', title: 'Analyse locale', detail: error });
+  renderAssistant();
+  if (asst.history.at(-1)?.role === 'assistant') input.focus({ preventScroll: true });
+}
+async function assistantCreate() {
+  const plan = asst.plan;
+  if (!plan?.tasks.length) return;
+  const created = [];
+  for (const t of plan.tasks) {
+    if (!t.title.trim()) continue;
+    const task = normalizeTask({
+      id: uid(), title: t.title.trim(), priority: t.priority || 'med', category: t.category || 'Autre', tags: t.tags, notes: t.notes,
+      dueDate: t.dueDate, dueTime: t.dueTime, recurrence: t.recurrence, quadrant: t.quadrant, createdAt: todayStr(), sortOrder: -1,
+      subtasks: t.subtasks.filter(x => x.trim()).map(text => ({ id: uid(), text: text.trim(), done: false }))
+    });
+    tasks.unshift(task); created.push(task);
+    await dbPut('tasks', task);
+  }
+  closeModal('assistantModal');
+  buildFuseIndexes(); renderTasks(); renderAgenda(); updatePomoTaskSelect(); renderDashboard();
+  SoundBank.playUi('tick');
+  const first = created[0];
+  const subs = created.reduce((n, t) => n + t.subtasks.length, 0);
+  showUndoToast({
+    icon: asst.source === 'ai' ? 'ph-sparkle' : 'ph-check',
+    title: created.length > 1 ? `${created.length} tâches ajoutées` : first.title,
+    detail: [created.length > 1 ? created.map(t => t.title).join(', ') : 'Ajoutée', subs ? `${subs} sous-tâche${subs > 1 ? 's' : ''}` : '', first.dueDate ? fmtDayShort(first.dueDate) : ''].filter(Boolean).join(' · ')
+  }, async () => {
+    const ids = new Set(created.map(t => t.id));
+    tasks = tasks.filter(t => !ids.has(t.id));
+    for (const t of created) await dbDelete('tasks', t.id);
+    buildFuseIndexes(); renderTasks(); renderAgenda(); updatePomoTaskSelect();
+  });
+}
+
+// ── Dictée : Whisper (Groq) si clé + micro, sinon reconnaissance vocale du navigateur ──
+function micMode() {
+  if (groqConfig.key && navigator.mediaDevices?.getUserMedia && window.MediaRecorder) return 'whisper';
+  if (window.SpeechRecognition || window.webkitSpeechRecognition) return 'browser';
+  return null;
+}
+function setMicState(state) {
+  const btn = document.getElementById('asstMic');
+  btn.classList.toggle('recording', state === 'recording');
+  btn.classList.toggle('is-busy', state === 'busy');
+  btn.setAttribute('aria-pressed', state === 'recording' ? 'true' : 'false');
+  document.getElementById('asstMicLabel').textContent = state === 'recording' ? 'Terminer' : state === 'busy' ? 'Écoute…' : 'Dicter';
+}
+function appendDictation(text) {
+  const input = document.getElementById('asstInput');
+  input.value = (input.value.trim() ? input.value.trim() + ' ' : '') + text;
+  renderAssistant();
+  if (text) assistantSend();
+}
+async function toggleDictation() {
+  if (asst.rec) { asst.rec.stop(); return; }
+  const mode = micMode();
+  if (mode === 'browser') {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const r = new SR(); r.lang = 'fr-FR'; r.interimResults = false; r.continuous = true;
+    let said = '';
+    r.onresult = e => { for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) said += e.results[i][0].transcript + ' '; };
+    r.onerror = e => showToast({ icon: 'ph-microphone-slash', title: 'Micro indisponible', detail: e.error || 'Utilise le micro du clavier' });
+    r.onend = () => { asst.rec = null; setMicState('idle'); appendDictation(said.trim()); };
+    asst.rec = r; r.start(); setMicState('recording');
+    return;
+  }
+  if (mode !== 'whisper') return;
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch (e) { showToast({ icon: 'ph-microphone-slash', title: 'Micro refusé', detail: 'Autorise le micro, ou utilise celui du clavier' }); return; }
+  const chunks = [];
+  const mr = new MediaRecorder(stream);
+  mr.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+  mr.onstop = async () => {
+    stream.getTracks().forEach(t => t.stop());
+    asst.rec = null; setMicState('busy');
+    try {
+      const text = await transcribe(new Blob(chunks, { type: mr.mimeType || 'audio/webm' }));
+      setMicState('idle');
+      if (!text) { showToast({ icon: 'ph-microphone', title: 'Rien entendu', detail: 'Réessaie un peu plus près du micro' }); return; }
+      appendDictation(text);
+    } catch (e) {
+      setMicState('idle');
+      showToast({ icon: 'ph-warning', title: 'Transcription impossible', detail: e?.name === 'AbortError' ? 'Groq trop lent' : (e?.message || 'Réessaie') });
+    }
+  };
+  // Sécurité : 2 minutes max
+  setTimeout(() => { if (asst.rec === mr && mr.state === 'recording') mr.stop(); }, 120000);
+  asst.rec = mr; mr.start(); setMicState('recording');
+}
+
+function initAssistant() {
+  const input = document.getElementById('asstInput');
+  input.addEventListener('input', () => { document.getElementById('asstSend').disabled = asst.busy || !input.value.trim(); });
+  input.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); assistantSend(); } });
+  document.getElementById('asstSend').addEventListener('click', assistantSend);
+  document.getElementById('asstMic').addEventListener('click', toggleDictation);
+  document.getElementById('asstCreateBtn').addEventListener('click', assistantCreate);
+  document.getElementById('asstManualBtn').addEventListener('click', () => {
+    const t = asst.plan?.tasks[0];
+    closeModal('assistantModal');
+    openTaskModal(null, t?.dueDate || asst.presetDate);
+    if (t) {
+      document.getElementById('taskTitleInput').value = t.title;
+    }
+  });
+  const box = document.getElementById('asstPreview');
+  box.addEventListener('input', e => {
+    const card = e.target.closest('.asst-card'); if (!card || !asst.plan) return;
+    const t = asst.plan.tasks[Number(card.dataset.i)];
+    if (e.target.classList.contains('asst-sub')) t.subtasks[Number(e.target.dataset.j)] = e.target.value;
+    else if (e.target.dataset.f) t[e.target.dataset.f] = e.target.value || null;
+    if (e.target.dataset.f === 'title') t.title = e.target.value;
+  });
+  box.addEventListener('change', e => { if (e.target.dataset.f === 'priority') { const t = asst.plan.tasks[Number(e.target.closest('.asst-card').dataset.i)]; t.priority = e.target.value; } });
+  box.addEventListener('click', e => {
+    const b = e.target.closest('[data-asst]'); if (!b || !asst.plan) return;
+    const i = Number(b.dataset.i), t = asst.plan.tasks[i];
+    if (b.dataset.asst === 'delTask') asst.plan.tasks.splice(i, 1);
+    else if (b.dataset.asst === 'delSub') t.subtasks.splice(Number(b.dataset.j), 1);
+    else if (b.dataset.asst === 'addSub') { t.subtasks.push(''); renderAssistantPreview(); [...box.querySelectorAll(`.asst-card[data-i="${i}"] .asst-sub`)].at(-1)?.focus(); return; }
+    else return;
+    renderAssistantPreview();
+  });
+}
 
 // ===================== TAG INPUT WIDGET =====================
 function initTagsInput(wrapId, inputId, tagsArray, onChange) {
@@ -3815,6 +4023,7 @@ async function initApp() {
 
   // Saisie rapide et rappels Android
   initQuickAdd();
+  initAssistant();
   initReminders();
 
   // Google Tasks (Gemini), agenda du téléphone, boîte de réception Android

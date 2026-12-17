@@ -12,7 +12,7 @@
     X-Frame-Options        = "DENY"
     X-Content-Type-Options = "nosniff"
     Referrer-Policy        = "strict-origin-when-cross-origin"
-    Permissions-Policy     = "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"
+    Permissions-Policy     = "camera=(), microphone=(self), geolocation=(), payment=(), usb=(), interest-cohort=()"
     # CSP : scripts uniquement servis par l'app (build Vite, aucun CDN ni script en ligne) + connexion Google.
     # Les styles en ligne restent permis (attributs style= générés par l'app et Chart.js).
     # Pas de <meta> CSP dans index.html : l'app Android (Capacitor) injecte son pont natif en script en ligne.

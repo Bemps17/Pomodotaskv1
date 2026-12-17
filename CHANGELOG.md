@@ -14,6 +14,24 @@ Le tag `vX.Y.Z` et la release GitHub sont créés automatiquement.
 
 ## [Non publié]
 
+## [4.5.0] - 2026-12-17
+
+### Ajouté
+- **Assistant derrière le bouton +** : écris ou dicte librement (« bon, faut que je fasse le ménage : aspirateur,
+  lave-vaisselle », « je vais te dicter ma liste de courses… »). Avec la clé Groq, l'IA en fait une tâche principale
+  avec ses sous-tâches (ou plusieurs tâches si les sujets n'ont rien à voir), trouve date, heure, priorité et case
+  de la matrice d'Eisenhower, et pose jusqu'à 2 questions de précision si besoin (« Pour quel jour ? »).
+  Aperçu modifiable avant de créer : titre, date, heure, priorité, sous-tâches à ajouter ou retirer, tâche à retirer.
+  « Annuler » retire toutes les tâches créées d'un coup. « Formulaire complet » reste accessible.
+- **Bouton Dicter** : avec la clé Groq, l'enregistrement est transcrit par Whisper (très bon en français), sur le web
+  comme dans l'app Android (autorisation micro demandée au premier appui). Sans clé : reconnaissance vocale du
+  navigateur quand elle existe. Le micro du clavier Google marche toujours.
+- Sans clé ou hors ligne : découpage local « Titre : élément, élément et élément » ou une liste à la ligne.
+
+### Modifié
+- Le bouton + des onglets Aujourd'hui, Tâches et Agenda ouvre l'assistant (le + des Notes ne change pas).
+- Permissions-Policy : micro autorisé pour l'app elle-même. Android : permissions RECORD_AUDIO et MODIFY_AUDIO_SETTINGS.
+
 ## [4.4.1] - 2026-12-17
 
 ### Corrigé
@@ -316,7 +334,8 @@ Première version publiée de Zenith (reprise de Pomotaskv1, réorganisée en pl
 - Import / export JSON avec validation, sauvegarde et restauration sur Google Drive.
 - PWA installable et utilisable hors ligne (Service Worker).
 
-[Non publié]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.4.1...HEAD
+[Non publié]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.5.0...HEAD
+[4.5.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.4.1...v4.5.0
 [4.4.1]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.4.0...v4.4.1
 [4.4.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.3.0...v4.4.0
 [4.3.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.2.0...v4.3.0

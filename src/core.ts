@@ -5,7 +5,7 @@
 // Aucune dépendance au DOM ni aux bibliothèques : testé tel quel par Vitest (tests/*.test.mjs).
 // =====================================================================
 import type {
-  ChecklistItem, DateKey, IsoStamp, Note, Quadrant, QuickAdd, Recurrence, Reminder, Session, Syncable, Task
+  ChecklistItem, DateKey, IsoStamp, Note, Priority, Quadrant, QuickAdd, Recurrence, Reminder, Session, Syncable, Task
 } from './types';
 
 /** Données brutes (import, ancienne version, Drive) avant normalisation */
@@ -468,6 +468,137 @@ export function mergeGroqResult(raw: unknown, local: QuickAdd, { today = todaySt
   return out;
 }
 
+
+// ── Assistant (bouton +) : texte dicté → une ou plusieurs tâches avec sous-tâches ──
+// « Faut que je fasse le ménage : aspirateur, lave-vaisselle » → tâche « Ménage », sous-tâches Aspirateur, Lave-vaisselle.
+// L'IA (Groq) peut poser UNE question de précision à la fois ; sans clé, le découpage local ci-dessous prend le relais.
+export interface PlannedTask {
+  title: string;
+  dueDate: DateKey | null;
+  dueTime: string | null;
+  priority: Priority | null;
+  category: string | null;
+  tags: string[];
+  recurrence: Recurrence | null;
+  quadrant: Quadrant | null;
+  notes: string;
+  subtasks: string[];
+}
+export interface AssistantPlan {
+  tasks: PlannedTask[];
+  /** Question de précision à poser avant de créer (null = assez d'informations) */
+  question: string | null;
+}
+export interface AssistantTurn { role: 'user' | 'assistant'; content: string }
+
+const LIST_SPLIT = /\s*(?:\n+|;|,|\s+(?:et|puis|ensuite|aussi|plus)\s+|\s+-\s+|•)\s*/i;
+const LEAD_IN = /^(?:(?:bon|alors|bah|ben|donc|ok|voilà|voila)[\s,]+)*(?:(?:il )?faut (?:que )?(?:je|j')\s*|je dois\s+|je vais\s+|on va\s+|(?:je veux |j'aimerais )?(?:ajouter|rajouter|noter|créer)\s+(?:une |des |plusieurs )?(?:tâches?|taches?|trucs?)?\s*(?:pour|:)?\s*|rappelle-moi (?:de |d')?|pense à\s+)/i;
+// « il faut que je fasse » → « Faire » : subjonctifs courants remis à l'infinitif
+const SUBJ: Record<string, string> = { fasse: 'faire', aille: 'aller', prenne: 'prendre', achète: 'acheter', achete: 'acheter', appelle: 'appeler', range: 'ranger', nettoie: 'nettoyer', passe: 'passer', envoie: 'envoyer', paie: 'payer', paye: 'payer', prépare: 'préparer', prepare: 'préparer', finisse: 'finir', écrive: 'écrire', lise: 'lire', voie: 'voir', sorte: 'sortir', rende: 'rendre' };
+const toInfinitive = (x: string): string => x.replace(/^(\p{L}+)/u, w => SUBJ[w.toLowerCase()] ?? w);
+const capFirst = (x: string): string => x ? x.charAt(0).toUpperCase() + x.slice(1) : x;
+function cleanItem(x: string): string {
+  return capFirst(x.replace(/^[\s\-–•*·.]+|[\s.!,;:]+$/g, '').replace(/^(?:(?:le|la|les|l'|du|de la|des|un|une|faire|passer)\s+)+/i, m => /faire|passer/i.test(m) ? m : '').trim());
+}
+const emptyPlanned = (title: string): PlannedTask => ({ title, dueDate: null, dueTime: null, priority: null, category: null, tags: [], recurrence: null, quadrant: null, notes: '', subtasks: [] });
+
+/** Découpage local (sans IA) : « titre : a, b et c » ou une liste à la ligne → une tâche et ses sous-tâches. */
+export function localPlan(input: unknown, { today = todayStr(), categories = [] as string[] } = {}): AssistantPlan {
+  const text = String(input || '').trim();
+  if (!text) return { tasks: [], question: null };
+  const lines = text.split(/\n+/).map(l => l.trim()).filter(Boolean);
+  let head = text, items: string[] = [];
+  const colon = text.match(/^([^:\n]{2,120})\s*:\s*([\s\S]+)$/);
+  if (colon) { head = colon[1]; items = colon[2].split(LIST_SPLIT); }
+  else if (lines.length > 1) { head = lines[0]; items = lines.slice(1).flatMap(l => l.split(LIST_SPLIT)); }
+  else {
+    // « courses pain, lait, œufs » : le premier élément porte le titre, le reste est la liste
+    const parts = text.split(/\s*[,;]\s*/);
+    if (parts.length >= 3) {
+      const first = parts[0].match(/^(.*\b(?:courses|ménage|menage|liste|acheter|préparer|preparer|ranger|nettoyer))\s+(.+)$/i);
+      if (first) { head = first[1]; items = [first[2], ...parts.slice(1)].flatMap(p => p.split(LIST_SPLIT)); }
+    }
+  }
+  const q = parseQuickAdd(toInfinitive(head.trim().replace(LEAD_IN, '')), { today, categories });
+  const task: PlannedTask = { ...emptyPlanned(cleanItem(q.title) || cleanItem(head) || 'Nouvelle tâche'),
+    dueDate: q.dueDate, dueTime: q.dueTime, priority: q.priority, category: q.category, tags: q.tags, recurrence: q.recurrence, quadrant: q.quadrant };
+  task.subtasks = [...new Set(items.map(cleanItem).filter(x => x && x.length <= 120))].slice(0, 30);
+  return { tasks: [task], question: null };
+}
+
+export const ASSISTANT_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['tasks', 'question'],
+  properties: {
+    question: { type: ['string', 'null'], description: 'Une seule question courte si une information indispensable manque ou si la demande est ambiguë, sinon null' },
+    tasks: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['title', 'subtasks', 'dueDate', 'dueTime', 'priority', 'category', 'tags', 'recurrence', 'urgent', 'important', 'notes'],
+        properties: {
+          title: { type: 'string', description: 'Tâche principale, courte, à l\'infinitif ou nominale (« Ménage », « Faire les courses »)' },
+          subtasks: { type: 'array', items: { type: 'string' }, description: 'Étapes ou éléments de liste, un par entrée, courts, majuscule initiale' },
+          dueDate: { type: ['string', 'null'], description: 'AAAA-MM-JJ ou null' },
+          dueTime: { type: ['string', 'null'], description: 'HH:MM sur 24 h ou null' },
+          priority: { type: ['string', 'null'], enum: ['high', 'med', 'low', null] },
+          category: { type: ['string', 'null'], description: 'Une des catégories fournies ou null' },
+          tags: { type: 'array', items: { type: 'string' } },
+          recurrence: { type: ['string', 'null'], enum: [...RECURRENCES, null] },
+          urgent: { type: ['boolean', 'null'] },
+          important: { type: ['boolean', 'null'] },
+          notes: { type: 'string', description: 'Détail utile qui ne rentre pas ailleurs, sinon chaîne vide' }
+        }
+      }
+    }
+  }
+};
+
+export function buildAssistantBody(history: AssistantTurn[], { today = todayStr(), categories = [] as string[], model = GROQ_DEFAULT_MODEL, allowQuestion = true } = {}) {
+  const d = parseKey(today);
+  const system = [
+    'Tu es l\'assistant de Zenith, une appli d\'organisation. L\'utilisateur dicte en français, souvent à l\'oral (hésitations, « bon », « voilà »). Tu transformes sa demande en tâches et renvoies uniquement le JSON demandé.',
+    `Aujourd'hui : ${DAYS_FR[d.getDay()]} ${today}. Un jour de semaine cité = sa prochaine occurrence.`,
+    `Catégories possibles : ${categories.join(', ') || 'aucune'}.`,
+    'Règles :',
+    '- Une liste de choses à faire autour d\'un même thème = UNE tâche principale + des sous-tâches (« ménage : aspirateur, lave-vaisselle » → « Ménage » avec 2 sous-tâches ; une liste de courses → « Faire les courses » avec un article par sous-tâche).',
+    '- Des actions sans rapport entre elles = plusieurs tâches séparées.',
+    '- Enlève les mots de remplissage du titre (« il faut que je », « bon alors »). Ne mets pas la date ni l\'heure dans le titre.',
+    '- Heures : « 9h30 » → 09:30, « midi » → 12:00, « ce soir » → 19:00, « cet aprem » → 14:00 seulement si rien de plus précis. Une heure sans date = aujourd\'hui.',
+    '- priority : high si l\'utilisateur dit que c\'est prioritaire, important ou urgent ; low si « pas pressé », « quand j\'ai le temps » ; sinon null.',
+    '- urgent / important (matrice d\'Eisenhower) : true/false seulement si c\'est dit ou évident, sinon null.',
+    allowQuestion
+      ? '- question : pose UNE question courte seulement si une information indispensable manque vraiment (par exemple « Pour quand ? » quand il dit « bientôt » ou « la semaine prochaine » sans jour, ou une liste annoncée mais vide). Sinon null. Ne repose jamais une question déjà répondue. Même quand tu poses une question, remplis tasks avec ce que tu sais déjà.'
+      : '- question : toujours null (l\'utilisateur a déjà répondu, fais au mieux).',
+  ].join('\n');
+  return {
+    model,
+    temperature: 0,
+    max_completion_tokens: 1500,
+    ...(model.startsWith('openai/gpt-oss') ? { reasoning_effort: 'low' } : {}),
+    response_format: { type: 'json_schema', json_schema: { name: 'plan', strict: true, schema: ASSISTANT_SCHEMA } },
+    messages: [{ role: 'system', content: system }, ...history.slice(-8).map(t => ({ role: t.role, content: String(t.content).slice(0, 2000) }))]
+  };
+}
+
+/** Vérifie la réponse de l'IA champ par champ ; null si inutilisable. */
+export function parseAssistantResult(raw: unknown, { today = todayStr(), categories = [] as string[] } = {}): AssistantPlan | null {
+  let r: Raw;
+  try { r = typeof raw === 'string' ? JSON.parse(raw) : raw as Raw; } catch { return null; }
+  if (!r || typeof r !== 'object' || !Array.isArray(r.tasks)) return null;
+  const empty: QuickAdd = { title: '', dueDate: null, dueTime: null, priority: null, category: null, tags: [], recurrence: null, quadrant: null };
+  const tasks: PlannedTask[] = r.tasks.slice(0, 15).map((t: Raw) => {
+    const m = mergeGroqResult(t, empty, { today, categories });
+    if (!m || !m.title) return null;
+    const subtasks = Array.isArray(t.subtasks) ? [...new Set(t.subtasks.map((x: unknown) => typeof x === 'string' ? capFirst(x.trim()).slice(0, 120) : '').filter(Boolean))] as string[] : [];
+    return { ...m, title: capFirst(m.title), notes: typeof t.notes === 'string' ? t.notes.trim().slice(0, 1000) : '', subtasks: subtasks.slice(0, 30) };
+  }).filter(Boolean) as PlannedTask[];
+  const question = typeof r.question === 'string' && r.question.trim() ? r.question.trim().slice(0, 200) : null;
+  if (!tasks.length && !question) return null;
+  return { tasks, question };
+}
 
 // ── Rappels (notifications Android) ──────────────────────────────────
 // Identifiant numérique stable d'une notification à partir de l'id d'une tâche (31 bits, jamais 0 à 99 : réservés).
