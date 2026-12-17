@@ -35,7 +35,9 @@ describe('réponse de l\'IA', () => {
   });
   it('la requête contient la conversation et interdit les questions après 2 tours', () => {
     const body = buildAssistantBody([{ role: 'user', content: 'ménage' }, { role: 'assistant', content: 'Pour quand ?' }, { role: 'user', content: 'samedi' }], { ...opts, allowQuestion: false });
-    expect(body.messages.map(m => m.role)).toEqual(['system', 'user', 'assistant', 'user']);
+    expect(body.messages.at(0).role).toBe('system');
+    expect(body.messages.slice(-3).map(m => m.role)).toEqual(['user', 'assistant', 'user']);
+    expect(body.model).toBe('openai/gpt-oss-120b');
     expect(body.messages[0].content).toContain('toujours null');
     expect(body.response_format.json_schema.strict).toBe(true);
   });
@@ -50,7 +52,7 @@ describe('réponse de l\'IA', () => {
     expect(plan.tasks[1]).toMatchObject({ dueDate: null, dueTime: null, priority: null });
   });
   it('question seule acceptée, réponse vide ou illisible refusée', () => {
-    expect(parseAssistantResult({ tasks: [], question: 'Pour quand ?' }, opts)).toEqual({ tasks: [], question: 'Pour quand ?' });
+    expect(parseAssistantResult({ tasks: [], question: 'Pour quand ?' }, opts)).toEqual({ tasks: [], question: 'Pour quand ?', choices: [] });
     expect(parseAssistantResult({ tasks: [], question: null }, opts)).toBeNull();
     expect(parseAssistantResult('oups', opts)).toBeNull();
   });
@@ -74,5 +76,43 @@ describe('assistantPlan', () => {
     const fetchImpl = vi.fn(async () => ({ ok: false, status: 429, json: async () => ({}) }));
     const r = await assistantPlan(history, { ...opts, apiKey: 'k', fetchImpl, online: true });
     expect(r).toMatchObject({ source: 'local', error: 'Quota Groq atteint' });
+  });
+});
+
+describe('pré-traitement et exemples', () => {
+  it('cleanDictation enlève les tics de l\'oral et les répétitions', async () => {
+    const { cleanDictation } = await import('../src/core');
+    expect(cleanDictation('euh bon alors du coup je je dois faire le ménage voilà, aspirateur, , lave-vaisselle quoi'))
+      .toBe('je dois faire le ménage, aspirateur, lave-vaisselle');
+    expect(cleanDictation('Acheter du pain')).toBe('Acheter du pain');
+  });
+  it('repères de dates calculés localement', async () => {
+    const { dateCalendar } = await import('../src/core');
+    const c = dateCalendar('2026-12-17');   // jeudi
+    expect(c).toContain('demain = 2026-12-18');
+    expect(c).toContain('samedi = 2026-12-19');
+    expect(c).toContain('ce week-end = 2026-12-19');
+  });
+  it('la requête contient les exemples (few-shot) avec des dates à jour, et le texte nettoyé', () => {
+    const body = buildAssistantBody([{ role: 'user', content: 'euh bon faut que je fasse les courses' }], opts);
+    const all = body.messages.map(m => m.content).join('\n');
+    expect(all).toContain('Faire les courses');
+    expect(all).toContain('"dueDate":"2026-12-18"');          // {J+1} remplacé
+    expect(all).not.toMatch(/\{(J\+1|SAMEDI|MARDI|VENDREDI)\}/);
+    expect(body.messages.at(-1).content).toBe('faut que je fasse les courses');
+    expect(body.reasoning_effort).toBe('medium');
+  });
+  it('les exemples respectent le schéma strict', () => {
+    const body = buildAssistantBody([{ role: 'user', content: 'x' }], opts);
+    const examples = body.messages.filter(m => m.role === 'assistant').map(m => JSON.parse(m.content));
+    const keys = Object.keys(ASSISTANT_SCHEMA.properties.tasks.items.properties).sort();
+    for (const ex of examples) {
+      expect(Object.keys(ex).sort()).toEqual(['choices', 'question', 'tasks']);
+      ex.tasks.forEach(t => expect(Object.keys(t).sort()).toEqual(keys));
+      expect(parseAssistantResult(ex, opts)).not.toBeNull();
+    }
+  });
+  it('les réponses rapides accompagnent la question', () => {
+    expect(parseAssistantResult({ question: 'Pour quand ?', choices: ['Demain', 'Demain', 'Pas de date'], tasks: [] }, opts).choices).toEqual(['Demain', 'Pas de date']);
   });
 });

@@ -14,7 +14,9 @@ stockées sur l'appareil, **jamais commitées** et jamais incluses dans les sauv
   requête/fusion Groq). Types dans `src/types.ts`. Toute logique nouvelle et testable va ici, pas dans `app.js`.
 - `src/ai/groq.js` : appel réseau Groq (`smartParse` = IA si clé + en ligne, sinon/erreur/timeout 5 s → analyse locale).
 - Assistant du bouton + (`openAssistant` dans `app.js`) : `assistantPlan` / `transcribe` (Whisper) dans `src/ai/groq.js`,
-  schéma `ASSISTANT_SCHEMA`, `parseAssistantResult` et repli `localPlan` dans `core.ts`. Max 2 questions de précision.
+  schéma `ASSISTANT_SCHEMA` (tasks, question, choices), exemples `ASSISTANT_EXAMPLES`, `cleanDictation`, `dateCalendar`,
+  `parseAssistantResult` et repli `localPlan` dans `core.ts`. Max 3 questions, réponses rapides = `choices`. Modèle par défaut
+  gpt-oss-120b. La dictée ne s'envoie jamais seule. `assistantPlan` renvoie `debug` (volet « Ce que l'IA a compris »).
 - `src/sync/drive.js` : lecture/écriture de `zenith-sync-live.json` dans appData ; fusion = `mergeSync` (core.ts),
   orchestration = `syncNow` dans `app.js` (ouverture, retour, réseau, 5 s après `markDataChanged`). Les éléments
   reçus sont écrits sans ré-horodatage (`dbPutFromSync`). Ne jamais supprimer physiquement une tâche/note : `dbDelete` pose `deletedAt`.

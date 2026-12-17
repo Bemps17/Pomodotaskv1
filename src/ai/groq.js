@@ -2,7 +2,7 @@
 // Pas de serveur : la clé est saisie dans les Paramètres et reste dans le localStorage de l'appareil
 // (hors des réglages exportés et des sauvegardes Drive). Sans clé, hors ligne, trop lent ou en erreur :
 // on garde l'analyse locale (parseQuickAdd).
-import { buildGroqBody, mergeGroqResult, parseQuickAdd, GROQ_DEFAULT_MODEL, todayStr, buildAssistantBody, parseAssistantResult, localPlan } from '../core';
+import { buildGroqBody, mergeGroqResult, parseQuickAdd, GROQ_DEFAULT_MODEL, todayStr, buildAssistantBody, parseAssistantResult, localPlan, cleanDictation } from '../core';
 
 export const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
 const LS_KEY = 'zenith_groq_key';
@@ -61,16 +61,21 @@ export async function smartParse(text, { categories = [], today = todayStr(), ap
  * @returns {Promise<{ plan: import('../core').AssistantPlan, source: 'ai' | 'local', error?: string }>}
  */
 export async function assistantPlan(history, { categories = [], today = todayStr(), apiKey = groqConfig.key, model = groqConfig.model,
-  allowQuestion = true, timeoutMs = 12000, fetchImpl = globalThis.fetch, online = globalThis.navigator?.onLine ?? true } = {}) {
+  allowQuestion = true, timeoutMs = 20000, fetchImpl = globalThis.fetch, online = globalThis.navigator?.onLine ?? true } = {}) {
   const userText = history.filter(t => t.role === 'user').map(t => t.content).join('\n');
-  const local = () => localPlan(userText, { today, categories });
-  if (!apiKey || !online || !fetchImpl) return { plan: local(), source: 'local' };
+  const sent = cleanDictation(userText);
+  const local = () => localPlan(sent || userText, { today, categories });
+  const debug = { sent, model: 'local', ms: 0, raw: '' };
+  if (!apiKey || !online || !fetchImpl) return { plan: local(), source: 'local', debug };
+  const t0 = Date.now();
   try {
     const content = await groqChat(buildAssistantBody(history, { today, categories, model, allowQuestion }), { apiKey, timeoutMs, fetchImpl });
+    Object.assign(debug, { model, ms: Date.now() - t0, raw: content });
     const plan = parseAssistantResult(content, { today, categories });
-    return plan ? { plan, source: 'ai' } : { plan: local(), source: 'local', error: 'Réponse Groq illisible' };
+    return plan ? { plan, source: 'ai', debug } : { plan: local(), source: 'local', error: 'Réponse Groq illisible', debug };
   } catch (e) {
-    return { plan: local(), source: 'local', error: e?.name === 'AbortError' ? 'Groq trop lent' : (e?.message || 'Groq indisponible') };
+    Object.assign(debug, { model, ms: Date.now() - t0 });
+    return { plan: local(), source: 'local', error: e?.name === 'AbortError' ? 'Groq trop lent' : (e?.message || 'Groq indisponible'), debug };
   }
 }
 
