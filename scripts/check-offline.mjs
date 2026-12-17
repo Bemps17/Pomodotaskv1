@@ -10,6 +10,7 @@ const walk = d => readdirSync(join(root, d)).flatMap(f => statSync(join(root, d,
 const FILES = ['index.html', 'public/manifest.json', ...walk('src').filter(f => /\.(js|ts|css)$/.test(f))];
 const ALLOWED = [
   /^accounts\.google\.com$/, /^(www|tasks)\.googleapis\.com$/,  // API Google
+  /^api\.groq\.com$/,                                          // IA Groq (appel direct, clé de l'utilisateur)
   /^github\.com$/,                                              // lien « Nouveautés »
   /^www\.w3\.org$/,                                             // espaces de noms SVG
 ];

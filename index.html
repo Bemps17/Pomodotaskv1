@@ -611,6 +611,35 @@
         </div>
       </div>
 
+      <!-- IA Groq (saisie rapide) -->
+      <div class="settings-section">
+        <div class="settings-section-title"><i class="ph ph-sparkle" style="font-size:13px"></i> IA Groq (saisie rapide)</div>
+        <div class="sync-status-bar">
+          <span class="sync-dot" id="groqDot"></span>
+          <span id="groqStatusText">Analyse locale (pas de clé)</span>
+        </div>
+        <label for="groqKeyInput" class="sr-only">Clé API Groq</label>
+        <div class="groq-row">
+          <input type="password" class="input" id="groqKeyInput" placeholder="Clé API Groq (gsk_…)" autocomplete="off" spellcheck="false">
+          <button class="btn-ghost" id="groqSaveBtn" type="button">Enregistrer</button>
+        </div>
+        <div class="groq-row">
+          <select class="input" id="groqModelInput" aria-label="Modèle Groq">
+            <option value="openai/gpt-oss-20b">GPT-OSS 20B · rapide</option>
+            <option value="openai/gpt-oss-120b">GPT-OSS 120B · précis</option>
+          </select>
+          <button class="btn-ghost" id="groqTestBtn" type="button">Tester</button>
+        </div>
+        <button class="btn-danger" id="groqClearBtn" type="button" style="display:none;width:100%;justify-content:center;margin-top:8px">
+          <i class="ph ph-trash" style="font-size:14px"></i> Oublier la clé
+        </button>
+        <div style="margin-top:8px;font-size:.7rem;color:var(--text-3);line-height:1.6">
+          Avec une clé, chaque ajout rapide est analysé par Groq : date, heure, #catégorie, priorité, et case de la matrice d'Eisenhower si tu écris « urgent », « important », « pas urgent »…
+          La clé reste sur cet appareil (jamais dans les sauvegardes). Sans clé, hors ligne ou si Groq ne répond pas en 5 s, l'analyse locale prend le relais.
+          Clé gratuite sur console.groq.com.
+        </div>
+      </div>
+
       <!-- Gemini & Google Tasks -->
       <div class="settings-section">
         <div class="settings-section-title"><i class="ph ph-sparkle" style="font-size:13px"></i> Gemini &amp; Google Tasks</div>

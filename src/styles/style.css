@@ -172,8 +172,8 @@ input, textarea, select {
   .app-header { padding-left: 24px; padding-right: 24px; }
 
   /* ── Composants élargis ── */
-  .dash-grid { grid-template-columns: repeat(4, 1fr); gap: 10px; }
-  .notes-grid { grid-template-columns: repeat(3, 1fr); }
+  .dash-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .notes-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .chips-row  { flex-wrap: wrap; overflow-x: visible; }
   .fab { right: calc(50% - 360px + 18px); }
 }
@@ -601,7 +601,7 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance:none; width:17px;
 .view-toggle { display:flex; gap:3px; background:var(--surface); padding:3px; border-radius:var(--shape-md); flex-shrink:0; }
 .view-btn { padding:5px 8px; border:none; background:transparent; color:var(--text-3); border-radius:var(--shape-sm); cursor:pointer; font-size:14px; transition:all .2s; }
 .view-btn.active { background:var(--accent); color:#fff; }
-.notes-grid { display:grid; grid-template-columns:1fr 1fr; gap:9px; }
+.notes-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:9px; }
 .notes-list { display:flex; flex-direction:column; gap:9px; }
 .note-card { border-radius:var(--shape-xl); padding:13px; cursor:pointer; border:1px solid transparent; position:relative; overflow:hidden; transition:all .2s; }
 .note-card:active { transform:scale(.97); }
@@ -759,24 +759,39 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance:none; width:17px;
 .drawer-header { display:flex; justify-content:space-between; align-items:center; margin-bottom:22px; }
 .drawer-title { font-family:'Syne',sans-serif; font-size:1.07rem; font-weight:700; }
 
-/* ===== TOAST (with action) ===== */
+/* ===== TOAST (with action) =====
+   Rectangle arrondi qui prend la largeur de son texte (jamais plus que l'écran - 32 px).
+   left/right 0 + margin auto au lieu de left:50% + translateX(-50%) : ce dernier limite la largeur à 50vw
+   (c'est ce qui donnait la bulle ronde avec le texte qui débordait). Texte coupé à 2 lignes, bouton toujours dedans. */
 .toast {
-  position:fixed; bottom:calc(80px + var(--safe-bottom)); left:50%;
-  transform:translateX(-50%) translateY(16px);
+  position:fixed; bottom:calc(var(--nav-h) + var(--safe-bottom) + 80px); left:16px; right:16px;  /* au-dessus du bouton + */
+  margin-inline:auto; width:fit-content; max-width:min(520px, calc(100vw - 32px)); min-width:0;
+  transform:translateY(16px);
   background:var(--surface); color:var(--text-1);
-  padding:10px 16px; border-radius:var(--shape-full);
+  padding:10px 12px 10px 14px; border-radius:16px; min-height:48px;
   font-size:.87rem; font-weight:500; box-shadow:var(--shadow);
-  opacity:0; transition:all .3s; z-index:400; pointer-events:none;
-  border:1px solid var(--border); display:flex; align-items:center; gap:8px;
-  max-width:calc(100vw - 32px);
+  opacity:0; transition:opacity .25s, transform .3s; z-index:400; pointer-events:none;
+  border:1px solid var(--border); display:flex; align-items:center; gap:12px;
+  overflow:hidden; box-sizing:border-box;
 }
-.toast.show { opacity:1; transform:translateX(-50%) translateY(0); pointer-events:all; }
+.toast.show { opacity:1; transform:translateY(0); pointer-events:all; }
+.toast-msg { flex:1 1 auto; min-width:0; display:flex; align-items:center; gap:10px; }
+.toast-icon { flex-shrink:0; font-size:18px; color:var(--accent); }
+.toast-text, .toast-title, .toast-detail {
+  min-width:0; overflow:hidden; overflow-wrap:anywhere;
+  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2;
+}
+.toast-text .ph { vertical-align:-2px; margin-right:4px; }
+.toast-lines { display:flex; flex-direction:column; min-width:0; gap:1px; }
+.toast-title { font-weight:600; line-height:1.3; }
+.toast-detail { font-size:.75rem; color:var(--text-2); line-height:1.3; -webkit-line-clamp:1; line-clamp:1; }
 .toast-undo {
-  background:var(--accent); color:#fff; border:none;
-  padding:4px 10px; border-radius:var(--shape-full);
+  flex-shrink:0; display:inline-flex; align-items:center; gap:6px;
+  background:var(--accent); color:#fff; border:none; min-height:36px;
+  padding:0 14px; border-radius:var(--shape-full);
   font-size:.8rem; font-weight:600; cursor:pointer; white-space:nowrap;
 }
-.toast-msg { flex:1; }
+.toast-undo .ph { font-size:15px; }
 
 /* ===== VALIDATION ERROR LIST ===== */
 .validation-errors { background:rgba(255,82,82,.1); border:1px solid rgba(255,82,82,.25); border-radius:var(--shape-md); padding:12px 14px; margin-bottom:14px; }
@@ -941,7 +956,7 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance:none; width:17px;
      DASHBOARD
      ════════════════════════════════ */
   .dash-grid {
-    grid-template-columns: repeat(4, 1fr) !important;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
     gap: 14px;
   }
 
@@ -1007,7 +1022,7 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance:none; width:17px;
   /* ════════════════════════════════
      NOTES
      ════════════════════════════════ */
-  .notes-grid { grid-template-columns: repeat(3, 1fr) !important; }
+  .notes-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }
   .note-card:hover { transform: translateY(-2px); box-shadow: var(--shadow); }
 
   /* ════════════════════════════════
@@ -1042,7 +1057,8 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance:none; width:17px;
   /* Toast centré dans la zone content (droite de la sidebar) */
   .toast {
     bottom: 24px !important;
-    left: calc(var(--sidebar-dsk) + (100vw - var(--sidebar-dsk)) / 2) !important;
+    left: calc(var(--sidebar-dsk) + 16px) !important;
+    max-width: min(520px, calc(100vw - var(--sidebar-dsk) - 32px)) !important;
   }
 
   /* Drawer de filtres légèrement plus large */
@@ -1063,7 +1079,7 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance:none; width:17px;
 @media (min-width: 1440px) {
   :root { --sidebar-dsk: 260px; }
   .tab-panel { padding: 36px 56px 48px !important; }
-  .notes-grid { grid-template-columns: repeat(4, 1fr) !important; }
+  .notes-grid { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; }
   #panel-tasks .search-bar,
   #panel-tasks .chips-row,
   #panel-tasks #taskList,
@@ -1154,7 +1170,7 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance:none; width:17px;
 /* Échéances dans la liste de tâches et le formulaire */
 .due-badge.today { color:var(--accent); background:var(--accent-soft); }
 .due-badge.overdue { color:var(--high); background:rgba(255,82,82,.12); }
-.due-row { display:grid; grid-template-columns:1.4fr 1fr 1fr; gap:7px; }
+.due-row { display:grid; grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr); gap:7px; }
 .due-quick { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
 .due-quick .chip { font-size:.75rem; }
 .gcal-push-row { display:flex; align-items:center; gap:9px; font-size:.87rem; cursor:pointer; color:var(--text-2); margin:-4px 0 14px; }
@@ -1247,7 +1263,7 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance:none; width:17px;
 .range-row { display:flex; align-items:center; gap:10px; color:var(--text-3); margin-top:8px; }
 .range-val { font-size:.75rem; color:var(--text-2); min-width:38px; text-align:right; }
 .sound-options.disabled { opacity:.45; pointer-events:none; }
-.backup-actions { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; }
+.backup-actions { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }
 .backup-actions .btn-ghost { justify-content:center; font-size:.78rem; padding:9px 6px; gap:5px; }
 .backup-list { display:flex; flex-direction:column; gap:6px; }
 .backup-item { display:flex; align-items:center; gap:6px; background:var(--surface); border-radius:var(--shape-md); padding:8px 8px 8px 11px; }
@@ -1386,3 +1402,42 @@ button:focus:not(:focus-visible) { outline:none; }
 .ag-day-body { min-height:40px; }
 .ag-drag-ghost { opacity:.4; border:1px dashed var(--accent) !important; }
 .ag-drag-chosen { box-shadow:0 6px 18px rgba(0,0,0,.25); }
+
+/* Bouton d'ajout rapide pendant l'analyse IA */
+.quick-add-btn.is-busy { opacity:.7; cursor:progress; }
+.quick-add-btn.is-busy i { animation:qa-spin 1s linear infinite; }
+@keyframes qa-spin { to { transform:rotate(360deg); } }
+.qa-chip.ai { color:var(--accent); border-color:color-mix(in srgb, var(--accent) 40%, transparent); }
+
+/* ═══════════════════════════════════════════════════════════════════
+   ANTI-DÉBORDEMENT (règle de Bertrand) : aucun texte ni bouton ne sort de son conteneur.
+   - un enfant flex/grid qui porte du texte utilisateur a min-width:0 ;
+   - un texte long se coupe (overflow-wrap:anywhere) ou finit par « … » ;
+   - les boutons d'une rangée ont flex-shrink:0 ; les grilles utilisent minmax(0, 1fr).
+   ═══════════════════════════════════════════════════════════════════ */
+.task-badge, .task-tag, .tag-pill, .note-tag, .qa-chip { max-width:100%; min-width:0; overflow-wrap:anywhere; }
+.qa-chip.title { white-space:normal; }
+.chip { max-width:100%; overflow:hidden; text-overflow:ellipsis; }
+.chips-row > .chip { flex-shrink:0; }   /* rangée qui défile : les chips gardent leur taille */
+.chips-row, .notes-toolbar > .chips-row { min-width:0; max-width:100%; }
+.subtask-text { min-width:0; overflow-wrap:anywhere; }
+.subtask-del { flex-shrink:0; }
+.note-card { min-width:0; }
+.note-title, .note-preview { min-width:0; overflow-wrap:anywhere; }
+.note-tags-row { min-width:0; }
+.today-next > div:last-child { flex:1; min-width:0; }
+.today-next-time { flex-shrink:0; }
+.today-next-title { overflow-wrap:anywhere; }
+.immersive-task { max-width:min(280px, 85vw); overflow-wrap:anywhere; }
+.ag-day-body .ag-title { overflow-wrap:anywhere; }
+.due-row .input { min-width:0; }
+.backup-actions .btn-ghost { min-width:0; white-space:normal; text-align:center; }
+.btn-ghost, .btn-primary, .btn-danger { max-width:100%; }
+.segmented button, .priority-btn { min-width:0; }
+.bottom-nav .nav-item { min-width:0; }
+.bottom-nav .nav-label { max-width:100%; overflow:hidden; text-overflow:ellipsis; }
+.sheet-body, .drawer, .tab-panel { overflow-wrap:break-word; }   /* filet de sécurité : coupe seulement ce qui dépasserait */
+.groq-row { display:flex; gap:8px; margin-top:10px; min-width:0; }
+.groq-row .input { flex:1; min-width:0; }
+.groq-row .btn-ghost { flex-shrink:0; }
+.sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }

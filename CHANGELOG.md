@@ -14,6 +14,23 @@ Le tag `vX.Y.Z` et la release GitHub sont créés automatiquement.
 
 ## [Non publié]
 
+## [4.1.0] - 2026-12-17
+
+### Ajouté
+- **IA Groq pour la saisie rapide** (facultatif) : colle ta clé Groq dans Paramètres › IA Groq et chaque ajout rapide
+  est analysé par l'IA (date, heure, #catégorie, priorité, répétition), même écrit en phrase libre
+  (« faut que je prépare la réunion client vendredi vers 14h, c'est urgent »). Modèle par défaut : GPT-OSS 20B, rapide et peu cher.
+  La clé reste sur l'appareil (jamais dans les sauvegardes). Sans clé, hors ligne, en erreur ou au-delà de 5 s : analyse locale.
+- **Matrice d'Eisenhower depuis le texte** : « urgent », « important », « pas urgent », « pas important », « asap »…
+  classent la tâche dans la bonne case, avec ou sans IA. L'aperçu de la saisie rapide affiche la case choisie.
+
+### Corrigé
+- **Toast « Ajoutée » avec Annuler** : ce n'est plus une bulle ronde dont le texte sort. Rectangle arrondi sur toute la largeur,
+  titre sur 2 lignes max (coupé par « … »), date et case de la matrice en dessous, bouton Annuler toujours dans le cadre,
+  placé au-dessus du bouton +.
+- **Aucun texte ne déborde** : chips, tags, notes, sous-tâches, écran Aujourd'hui, réglages et grilles coupent ou
+  passent à la ligne les textes longs (même un mot sans espace) au lieu de sortir de leur cadre.
+
 ## [4.0.0] - 2026-12-16
 
 Version « Fondations » : rien de neuf à l'écran, l'app se comporte comme la v3.7, mais elle est maintenant
@@ -224,7 +241,8 @@ Première version publiée de Zenith (reprise de Pomotaskv1, réorganisée en pl
 - Import / export JSON avec validation, sauvegarde et restauration sur Google Drive.
 - PWA installable et utilisable hors ligne (Service Worker).
 
-[Non publié]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.0.0...HEAD
+[Non publié]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.1.0...HEAD
+[4.1.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.0.0...v4.1.0
 [4.0.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.7.0...v4.0.0
 [3.7.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.6.0...v3.7.0
 [3.6.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.5.0...v3.6.0

@@ -20,6 +20,7 @@ import { SoundBank } from './sounds.js';
 import { APP_VERSION, IS_NATIVE, NativePlugins, PHONE_CAL } from './platform/native.js';
 import { registerPwa } from './platform/pwa.js';
 import { showToast, showUndoToast } from './ui/toast.js';
+import { groqConfig, smartParse, groqChat } from './ai/groq.js';
 
 // Animations et confettis : désactivés (undefined) si le système demande moins d'animations
 let anime = animeLib;
@@ -2931,7 +2932,7 @@ async function addExternalTasks(items) {
       const q = parseQuickAdd(title, { categories: taskCategories() });
       if (q.title) title = q.title;
       it = { ...it, date: q.dueDate, time: q.dueTime, priority: it.priority || q.priority, category: it.category || q.category,
-             recurrence: q.recurrence, extraTags: q.tags };
+             recurrence: q.recurrence, extraTags: q.tags, quadrant: q.quadrant };
     }
     const tag = EXTERNAL_TAGS[it.source];
     const task = normalizeTask({
@@ -2941,6 +2942,7 @@ async function addExternalTasks(items) {
       category: it.category || 'Autre',
       tags: [...(tag ? [tag] : []), ...(it.extraTags || [])],
       recurrence: it.recurrence || null,
+      quadrant: it.quadrant || null,
       createdAt: todayStr(),
       dueDate: it.date || null,
       dueTime: it.date ? (it.time || null) : null,
@@ -3089,25 +3091,40 @@ function renderQuickAddPreview() {
   if (q.priority) parts.push(chip('ph-fire-simple', QA_PRIORITY[q.priority]));
   if (q.category) parts.push(chip('ph-folder-simple', q.category));
   q.tags.forEach(tag => parts.push(chip('ph-hash', tag)));
+  if (q.quadrant) parts.push(chip(QUADRANTS[q.quadrant].icon, QUADRANTS[q.quadrant].label));
+  if (groqConfig.key) parts.push(`<span class="qa-chip ai" title="L'IA Groq affinera l'analyse à l'ajout"><i class="ph ph-sparkle"></i> IA</span>`);
   box.innerHTML = parts.join('');
 }
+let quickAddBusy = false;
 async function quickAddSubmit(e) {
   e?.preventDefault();
   const input = document.getElementById('quickAddInput');
   const val = input.value.trim();
-  if (!val) return;
+  if (!val || quickAddBusy) return;
   input.value = ''; renderQuickAddPreview();   // vidé tout de suite : on peut enchaîner la saisie suivante
-  const q = parseQuickAdd(val, { categories: taskCategories() });
+  const btn = document.getElementById('quickAddBtn');
+  const useAi = !!groqConfig.key && navigator.onLine;
+  if (useAi) { quickAddBusy = true; btn.classList.add('is-busy'); btn.setAttribute('aria-busy', 'true'); }
+  let parsed;
+  try { parsed = await smartParse(val, { categories: taskCategories() }); }
+  finally { quickAddBusy = false; btn.classList.remove('is-busy'); btn.removeAttribute('aria-busy'); }
+  const q = parsed.result;
   const task = normalizeTask({
     id: uid(), title: q.title || val, priority: q.priority || 'med', category: q.category || 'Autre',
-    tags: q.tags, dueDate: q.dueDate, dueTime: q.dueTime, recurrence: q.recurrence, createdAt: todayStr(),
+    tags: q.tags, dueDate: q.dueDate, dueTime: q.dueTime, recurrence: q.recurrence, quadrant: q.quadrant, createdAt: todayStr(),
     sortOrder: -1
   });
   tasks.unshift(task);
   await dbPut('tasks', task);
   buildFuseIndexes(); renderTasks(); renderAgenda(); updatePomoTaskSelect(); renderDashboard();
   SoundBank.playUi('tick');
-  showUndoToast(`<i class="ph ph-check" style="font-size:13px"></i> Ajoutée : ${escHtml(task.title)}${task.dueDate ? ' · ' + fmtDayShort(task.dueDate) : ''}`, async () => {
+  const extra = [task.dueDate ? fmtDayShort(task.dueDate) + (task.dueTime ? ' ' + task.dueTime.replace(':', 'h') : '') : '',
+    task.quadrant ? QUADRANTS[task.quadrant].label : ''].filter(Boolean).join(' · ');
+  showUndoToast({
+    icon: parsed.source === 'ai' ? 'ph-sparkle' : 'ph-check',
+    title: task.title,
+    detail: ['Ajoutée', extra, parsed.error ? `(${parsed.error}, analyse locale)` : ''].filter(Boolean).join(' · ')
+  }, async () => {
     tasks = tasks.filter(t => t.id !== task.id);
     await dbDelete('tasks', task.id);
     buildFuseIndexes(); renderTasks(); renderAgenda(); updatePomoTaskSelect();
@@ -3117,6 +3134,46 @@ function initQuickAdd() {
   document.getElementById('quickAddInput').addEventListener('input', renderQuickAddPreview);
   document.getElementById('quickAddForm').addEventListener('submit', quickAddSubmit);
   renderQuickAddPreview();
+  initGroqSettings();
+}
+
+// ===================== IA GROQ (réglages) =====================
+function renderGroqSettings(state = groqConfig.key ? 'connected' : '', text) {
+  const dot = document.getElementById('groqDot');
+  dot.className = 'sync-dot' + (state ? ' ' + state : '');
+  document.getElementById('groqStatusText').textContent = text
+    || (groqConfig.key ? 'Clé enregistrée : analyse par l\'IA' : 'Analyse locale (pas de clé)');
+  document.getElementById('groqClearBtn').style.display = groqConfig.key ? 'flex' : 'none';
+  document.getElementById('groqKeyInput').placeholder = groqConfig.key ? '•••••••• (clé enregistrée)' : 'Clé API Groq (gsk_…)';
+  document.getElementById('groqModelInput').value = groqConfig.model;
+}
+function initGroqSettings() {
+  const keyInput = document.getElementById('groqKeyInput');
+  document.getElementById('groqSaveBtn').addEventListener('click', () => {
+    const v = keyInput.value.trim();
+    if (!v) { showToast('Colle d\'abord ta clé Groq'); return; }
+    groqConfig.key = v; keyInput.value = '';
+    renderGroqSettings(); renderQuickAddPreview();
+    showToast({ icon: 'ph-sparkle', title: 'Clé Groq enregistrée', detail: 'Sur cet appareil uniquement' });
+  });
+  document.getElementById('groqClearBtn').addEventListener('click', () => {
+    groqConfig.key = ''; renderGroqSettings(); renderQuickAddPreview();
+    showToast({ icon: 'ph-trash', title: 'Clé Groq oubliée', detail: 'Retour à l\'analyse locale' });
+  });
+  document.getElementById('groqModelInput').addEventListener('change', e => { groqConfig.model = e.target.value; });
+  document.getElementById('groqTestBtn').addEventListener('click', async () => {
+    const key = keyInput.value.trim() || groqConfig.key;
+    if (!key) { showToast('Colle d\'abord ta clé Groq'); return; }
+    renderGroqSettings('syncing', 'Test en cours…');
+    const t0 = performance.now();
+    try {
+      await groqChat({ model: groqConfig.model, max_completion_tokens: 5, messages: [{ role: 'user', content: 'ok' }] }, { apiKey: key, timeoutMs: 8000 });
+      renderGroqSettings(groqConfig.key ? 'connected' : '', `Groq répond (${Math.round(performance.now() - t0)} ms)${groqConfig.key ? '' : ' : pense à enregistrer la clé'}`);
+    } catch (e) {
+      renderGroqSettings('error', e?.name === 'AbortError' ? 'Groq ne répond pas' : (e?.message || 'Erreur Groq'));
+    }
+  });
+  renderGroqSettings();
 }
 
 // ===================== FOCUS DEPUIS UNE TÂCHE =====================
