@@ -9,7 +9,7 @@ describe('saisie rapide', () => {
   it('l\'exemple complet', () => {
     expect(p('Dentiste demain 9h30 #santé !haute tous les mois')).toEqual({
       title: 'Dentiste', dueDate: '2026-12-17', dueTime: '09:30', priority: 'high',
-      category: 'Santé', tags: [], recurrence: 'monthly'
+      category: 'Santé', tags: [], recurrence: 'monthly', quadrant: null
     });
   });
   it('texte simple : rien n\'est deviné', () => {

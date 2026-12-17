@@ -205,7 +205,8 @@ const pad = (n: number): string => String(n).padStart(2, '0');
 
 export function parseQuickAdd(input: unknown, { today = todayStr(), categories = [] as string[] }: { today?: DateKey; categories?: string[] } = {}): QuickAdd {
   let text = ` ${String(input || '').trim()} `;
-  const out: QuickAdd = { title: '', dueDate: null, dueTime: null, priority: null, category: null, tags: [], recurrence: null };
+  const out: QuickAdd = { title: '', dueDate: null, dueTime: null, priority: null, category: null, tags: [], recurrence: null, quadrant: null };
+  const said = detectEisenhower(String(input || ''));
   const take = (re: string, fn: (m: string[]) => unknown) => {
     text = text.replace(new RegExp(re, 'i'), (...m: string[]) => { const keep = fn(m); return keep === false ? m[0] : ' '; });
   };
@@ -292,6 +293,107 @@ export function parseQuickAdd(input: unknown, { today = todayStr(), categories =
   }
 
   out.title = text.replace(/\s+/g, ' ').trim().replace(/(\s+(à|a|le|la|pour|de|du|ce|cette|,))+$/i, '').replace(/^(,|\s)+/, '').trim();
+  out.quadrant = quadrantFromWords(said, out.dueDate, today);
+  return out;
+}
+
+// ── Urgent / important dits dans le texte ────────────────────────────
+// « urgent », « pas urgent », « important », « pas important », « asap »… Les mots restent dans le titre.
+export interface EisenhowerWords { urgent: boolean | null; important: boolean | null }
+export function detectEisenhower(input: string): EisenhowerWords {
+  const t = ` ${deaccent(input)} `;
+  const neg = '(?:pas|non|peu|rien d\'?)\\s*(?:tres |si |trop )?';
+  const res: EisenhowerWords = { urgent: null, important: null };
+  if (new RegExp(`[\\s!]${neg}(urgent|presse)`).test(t)) res.urgent = false;
+  else if (/[\s!](urgent(e|es|s)?|urgence|asap|au plus vite|tout de suite|immediatement|des que possible|sans tarder)(?=[\s,.!?;)])/.test(t)) res.urgent = true;
+  if (new RegExp(`[\\s!]${neg}(important|prioritaire|essentiel|grave)`).test(t)) res.important = false;
+  else if (/[\s!](important(e|es|s)?|prioritaire|essentiel(le)?|crucial(e)?|primordial(e)?|capital(e)?|vital(e)?)(?=[\s,.!?;)])/.test(t)) res.important = true;
+  return res;
+}
+/** Case de la matrice déduite des mots. Rien dit → null (classement automatique gardé). */
+export function quadrantFromWords(w: EisenhowerWords, dueDate: DateKey | null, today: DateKey = todayStr()): Quadrant | null {
+  if (w.urgent === null && w.important === null) return null;
+  // « urgent » seul : on suppose que c'est aussi important (on le dit rarement d'une corvée à déléguer)
+  const important = w.important ?? (w.urgent === true);
+  const urgent = w.urgent ?? (!!dueDate && dueDate <= addDays(today, 1));
+  return important ? (urgent ? 'do' : 'plan') : (urgent ? 'delegate' : 'drop');
+}
+
+// ── Analyse IA (Groq, API compatible OpenAI) ─────────────────────────
+// Le cœur prépare la requête et vérifie la réponse ; l'appel réseau est dans src/ai/groq.js.
+export const GROQ_DEFAULT_MODEL = 'openai/gpt-oss-20b';
+const QUADRANTS: Quadrant[] = ['do', 'plan', 'delegate', 'drop'];
+const nullable = (type: string, extra: Record<string, unknown> = {}) => ({ type: [type, 'null'], ...extra });
+export const GROQ_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['title', 'dueDate', 'dueTime', 'priority', 'category', 'tags', 'recurrence', 'urgent', 'important'],
+  properties: {
+    title: { type: 'string', description: 'Titre court de la tâche, sans la date, l\'heure, les #mots ni la priorité' },
+    dueDate: nullable('string', { description: 'AAAA-MM-JJ ou null' }),
+    dueTime: nullable('string', { description: 'HH:MM sur 24 h ou null' }),
+    priority: { type: ['string', 'null'], enum: ['high', 'med', 'low', null] },
+    category: nullable('string', { description: 'Une des catégories fournies, ou null' }),
+    tags: { type: 'array', items: { type: 'string' } },
+    recurrence: { type: ['string', 'null'], enum: [...RECURRENCES, null] },
+    urgent: { type: ['boolean', 'null'], description: 'true/false seulement si le texte le dit ou le laisse clairement entendre' },
+    important: { type: ['boolean', 'null'], description: 'true/false seulement si le texte le dit ou le laisse clairement entendre' }
+  }
+};
+
+export function buildGroqBody(text: string, { today = todayStr(), categories = [] as string[], model = GROQ_DEFAULT_MODEL } = {}) {
+  const d = parseKey(today);
+  const system = [
+    'Tu analyses une tâche saisie en français dans une appli d\'organisation et tu renvoies uniquement le JSON demandé.',
+    `Aujourd'hui : ${DAYS_FR[d.getDay()]} ${today}. Les jours de la semaine cités désignent la prochaine occurrence (jamais aujourd'hui sauf « aujourd'hui »).`,
+    `Catégories possibles : ${categories.join(', ') || 'aucune'}. #mot = catégorie si elle existe (sans tenir compte des accents), sinon tag sans #.`,
+    'Heures : « 9h30 » → 09:30, « midi » → 12:00, « ce soir » → 19:00. Une heure sans date = aujourd\'hui.',
+    'priority : high si « !haute », « !! » ou très prioritaire, low si « !basse » ou secondaire, sinon null.',
+    'recurrence : daily, weekdays (en semaine), weekly, monthly ou null.',
+    'urgent / important : matrice d\'Eisenhower. Mets true ou false seulement si le texte l\'exprime (« urgent », « pas urgent », « crucial pour le boulot », « quand j\'ai le temps »…), sinon null.',
+    'title : le reste du texte, propre, sans inventer.'
+  ].join('\n');
+  return {
+    model,
+    temperature: 0,
+    max_completion_tokens: 600,
+    ...(model.startsWith('openai/gpt-oss') ? { reasoning_effort: 'low' } : {}),
+    response_format: { type: 'json_schema', json_schema: { name: 'tache', strict: true, schema: GROQ_SCHEMA } },
+    messages: [{ role: 'system', content: system }, { role: 'user', content: String(text).slice(0, 500) }]
+  };
+}
+
+/**
+ * Fusionne la réponse de l'IA avec l'analyse locale : chaque champ invalide ou absent garde la valeur locale.
+ * @returns null si la réponse est inutilisable
+ */
+export function mergeGroqResult(raw: unknown, local: QuickAdd, { today = todayStr(), categories = [] as string[] } = {}): QuickAdd | null {
+  let r: Record<string, unknown>;
+  try { r = typeof raw === 'string' ? JSON.parse(raw) : raw as Record<string, unknown>; } catch { return null; }
+  if (!r || typeof r !== 'object') return null;
+  const str = (v: unknown, max = 200) => typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null;
+  const validDate = (v: unknown) => { const s = str(v); if (!s || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return null; const k = dateKey(parseKey(s)); return k === s ? s : null; };
+  const validTime = (v: unknown) => { const s = str(v); const m = s?.match(/^(\d{1,2}):(\d{2})$/); return m && +m[1] < 24 && +m[2] < 60 ? `${pad(+m[1])}:${pad(+m[2])}` : null; };
+  const cat = str(r.category);
+  const category = cat ? categories.find(c => deaccent(c) === deaccent(cat)) ?? null : null;
+  const tags = Array.isArray(r.tags) ? [...new Set(r.tags.map(t => str(t, 40)?.replace(/^#/, '')).filter((t): t is string => !!t))].slice(0, 8) : [];
+  const out: QuickAdd = {
+    title: str(r.title) || local.title,
+    dueDate: validDate(r.dueDate) ?? local.dueDate,
+    dueTime: validTime(r.dueTime) ?? local.dueTime,
+    priority: (['high', 'med', 'low'] as const).find(p => p === r.priority) ?? local.priority,
+    category: category ?? local.category,
+    tags: [...new Set([...local.tags, ...tags])].filter(t => !category || deaccent(t) !== deaccent(category)),
+    recurrence: RECURRENCES.find(x => x === r.recurrence) ?? local.recurrence,
+    quadrant: null
+  };
+  if (out.dueTime && !out.dueDate) out.dueDate = today;
+  const words: EisenhowerWords = {
+    urgent: typeof r.urgent === 'boolean' ? r.urgent : null,
+    important: typeof r.important === 'boolean' ? r.important : null
+  };
+  out.quadrant = quadrantFromWords(words, out.dueDate, today) ?? local.quadrant;
+  if (out.quadrant && !QUADRANTS.includes(out.quadrant)) out.quadrant = null;
   return out;
 }
 

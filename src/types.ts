@@ -136,6 +136,8 @@ export interface QuickAdd {
   category: string | null;
   tags: string[];
   recurrence: Recurrence | null;
+  /** Case de la matrice d'Eisenhower si le texte dit « urgent » / « important » (null = classement automatique) */
+  quadrant: Quadrant | null;
 }
 
 export interface Reminder {
