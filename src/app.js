@@ -11,7 +11,7 @@ import relativeTime from 'dayjs/plugin/relativeTime';
 import animeLib from 'animejs/lib/anime.es.js';
 import confettiLib from 'canvas-confetti';
 import {
-  uid, dateKey, todayStr, parseKey, addDays, nowIso, escHtml,
+  uid, dateKey, todayStr, parseKey, addDays, isoWeek, nowIso, escHtml,
   normalizeChecklist, normalizeTask, normalizeNote, normalizeSession,
   isExpiredTombstone, validateImportData, autoQuadrant, nextOccurrenceDate, safeMarkdown,
   parseQuickAdd, parseSyncFile, buildSyncFile, mergeSync, planReminders, morningSummary, snoozeTarget, accentFromHex, resolveTheme, todayPlan, greeting, postponeToTomorrow, pickFocusTask, onAccentColor
@@ -1953,9 +1953,12 @@ function agendaTitle() {
   if (view === 'day') return cap(d.toLocaleDateString('fr-FR', { weekday:'long', day:'numeric', month:'long', year:'numeric' }));
   if (view === 'month') return cap(d.toLocaleDateString('fr-FR', { month:'long', year:'numeric' }));
   const s = parseKey(weekStart(date)), e = parseKey(addDays(weekStart(date), 6));
-  const sameMonth = s.getMonth() === e.getMonth();
-  return `${s.getDate()}${sameMonth ? '' : ' ' + s.toLocaleDateString('fr-FR', { month:'short' })} – ${e.toLocaleDateString('fr-FR', { day:'numeric', month:'short', year:'numeric' })}`;
+  const sameMonth = s.getMonth() === e.getMonth(), sameYear = s.getFullYear() === e.getFullYear();
+  const from = s.toLocaleDateString('fr-FR', sameMonth ? { day:'numeric' } : sameYear ? { day:'numeric', month:'long' } : { day:'numeric', month:'long', year:'numeric' });
+  return `${from} – ${e.toLocaleDateString('fr-FR', { day:'numeric', month:'long', year:'numeric' })}`;
 }
+// Pastille du numéro de semaine (ISO)
+const weekPill = key => `<span class="week-pill" title="Semaine ${isoWeek(key)}" aria-label="Semaine ${isoWeek(key)}">S${isoWeek(key)}</span>`;
 
 function minutesOf(hhmm) { const [h, m] = hhmm.split(':').map(Number); return h * 60 + m; }
 function hhmm(mins) { mins = Math.max(0, Math.min(24 * 60 - 1, mins)); return `${String(Math.floor(mins / 60)).padStart(2,'0')}:${String(mins % 60).padStart(2,'0')}`; }
@@ -2014,7 +2017,8 @@ function renderAgenda() {
   if (!body) return;
   if (!agendaState.date) agendaState.date = todayStr();
   agendaState.view = settings.agendaView || 'week';
-  document.getElementById('agendaTitle').textContent = agendaTitle();
+  const titleEl = document.getElementById('agendaTitle');
+  titleEl.innerHTML = (agendaState.view === 'month' ? '' : weekPill(agendaState.date)) + `<span class="agenda-title-text">${escHtml(agendaTitle())}</span>`;
   document.querySelectorAll('#agendaViews .view-btn').forEach(b => b.classList.toggle('active', b.dataset.view === agendaState.view));
   updateGcalUI();
   const today = todayStr();
@@ -2068,18 +2072,20 @@ function renderAgenda() {
   const { start } = agendaRange('month');
   const month = agendaState.date.slice(0, 7);
   const dows = Array.from({ length: 7 }, (_, i) => parseKey(addDays(start, i)).toLocaleDateString('fr-FR', { weekday:'short' }));
-  body.innerHTML = inbox + `<div class="ag-month">
+  body.innerHTML = inbox + `<div class="ag-month-scroll"><div class="ag-month">
+    <div class="ag-month-dow ag-wk-head" aria-hidden="true">Sem.</div>
     ${dows.map(d => `<div class="ag-month-dow">${d}</div>`).join('')}
     ${Array.from({ length: 42 }, (_, i) => {
       const key = addDays(start, i), items = agendaItemsFor(key);
+      const wk = i % 7 === 0 ? `<div class="ag-wk">${weekPill(key)}</div>` : '';
       const shown = items.slice(0, 3);
-      return `<div class="ag-cell ${key.slice(0, 7) !== month ? 'other' : ''} ${key === today ? 'today' : ''}" data-act="agendaDay" data-date="${key}">
+      return wk + `<div class="ag-cell ${key.slice(0, 7) !== month ? 'other' : ''} ${key === today ? 'today' : ''}" data-act="agendaDay" data-date="${key}">
         <div class="ag-cell-num">${parseKey(key).getDate()}</div>
         ${shown.map(it => `<div class="ag-chip ${it.kind} ${it.done ? 'done' : ''} ${it.priority || ''}">${it.allDay ? '' : it.start + ' '}${escHtml(it.title)}</div>`).join('')}
         ${items.length > 3 ? `<div class="ag-more">+${items.length - 3}</div>` : ''}
       </div>`;
     }).join('')}
-  </div>`;
+  </div></div>`;
 }
 
 function agendaShift(dir) {
