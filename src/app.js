@@ -14,13 +14,14 @@ import {
   uid, dateKey, todayStr, parseKey, addDays, nowIso, escHtml,
   normalizeChecklist, normalizeTask, normalizeNote, normalizeSession,
   isExpiredTombstone, validateImportData, autoQuadrant, nextOccurrenceDate, safeMarkdown,
-  parseQuickAdd, planReminders, morningSummary, snoozeTarget, accentFromHex, resolveTheme, todayPlan, greeting
+  parseQuickAdd, parseSyncFile, buildSyncFile, mergeSync, planReminders, morningSummary, snoozeTarget, accentFromHex, resolveTheme, todayPlan, greeting
 } from './core';
 import { SoundBank } from './sounds.js';
 import { APP_VERSION, IS_NATIVE, NativePlugins, PHONE_CAL } from './platform/native.js';
 import { registerPwa } from './platform/pwa.js';
 import { showToast, showUndoToast } from './ui/toast.js';
 import { groqConfig, smartParse, groqChat } from './ai/groq.js';
+import { findSyncFile, readSyncFile, writeSyncFile } from './sync/drive.js';
 
 // Animations et confettis : désactivés (undefined) si le système demande moins d'animations
 let anime = animeLib;
@@ -101,6 +102,10 @@ const DEFAULT_SETTINGS = {
     driveAuto: false,           // envoi automatique sur Google Drive après modification
     lastAuto: null,
     lastDrive: null
+  },
+  sync: {
+    auto: true,                 // synchro entre appareils via Google Drive (si connecté)
+    last: null
   }
 };
 
@@ -144,6 +149,7 @@ function loadSettings() {
       settings.sound = { ...DEFAULT_SETTINGS.sound, ...(saved.sound || {}) };
       settings.backup = { ...DEFAULT_SETTINGS.backup, ...(saved.backup || {}) };
       settings.reminders = { ...DEFAULT_SETTINGS.reminders, ...(saved.reminders || {}) };
+      settings.sync = { ...DEFAULT_SETTINGS.sync, ...(saved.sync || {}) };
     }
   } catch(e) {}
 }
@@ -2240,6 +2246,7 @@ function markDataChanged(store) {
   _dataDirty = true;
   renderTodaySoon();
   if (store === 'tasks') scheduleRemindersSoon();
+  scheduleSync();
   if (settings.backup?.driveAuto) {
     clearTimeout(_driveAutoTimer);
     _driveAutoTimer = setTimeout(driveAutoSave, 60 * 1000);
@@ -2462,8 +2469,8 @@ async function driveAutoSave() {
   if (!gdriveToken && IS_NATIVE) {
     // Sur Android, le jeton se renouvelle sans fenêtre si le compte a déjà autorisé Drive
     try {
-      const { token } = await googleAccessToken(GDRIVE.SCOPES, { silent: true });
-      gdriveToken = token; gdriveConnected = true; updateSyncUI();
+      const { token, expiresIn } = await googleAccessToken(GDRIVE.SCOPES, { silent: true });
+      rememberDriveToken(token, expiresIn); gdriveConnected = true; updateSyncUI();
     } catch (e) { return; }
   }
   if (!gdriveToken) return;
@@ -2537,20 +2544,23 @@ function gdriveSignIn() {
     openSyncConfigModal();
     return;
   }
-  googleAccessToken(GDRIVE.SCOPES).then(({ token }) => {
-    gdriveToken = token;
+  googleAccessToken(GDRIVE.SCOPES).then(linkDrive).catch(e => setSyncStatus('error', 'Erreur auth : ' + e.message));
+}
+function linkDrive({ token, expiresIn }) {
+    rememberDriveToken(token, expiresIn);
+    try { localStorage.setItem(LS_DRIVE_LINKED, '1'); } catch (e) {}
     gdriveConnected = true;
-    settings.gdriveToken = token;
-    saveSettings();
     setSyncStatus('connected', 'Connecté à Google Drive');
     updateSyncUI();
-    showToast('<i class="ph ph-check-circle"></i> Google Drive connecté !');
-  }).catch(e => setSyncStatus('error', 'Erreur auth : ' + e.message));
+    showToast({ icon: 'ph-check-circle', title: 'Google Drive connecté', detail: 'Synchro entre tes appareils activée' });
+    syncNow({ reason: 'connect' });
 }
 
 function gdriveSignOut() {
   if (gdriveToken) window.google?.accounts?.oauth2?.revoke?.(gdriveToken, () => {});
-  gdriveToken = null; gdriveFileId = null; gdriveConnected = false;
+  forgetDriveToken();
+  gdriveFileId = null; gdriveConnected = false; syncState.fileId = null;
+  try { localStorage.removeItem(LS_DRIVE_LINKED); } catch (e) {}
   delete settings.gdriveToken;
   saveSettings();
   setSyncStatus('off', 'Non connecté');
@@ -2568,7 +2578,7 @@ async function driveRequest(method, url, body, contentType = 'application/json')
     },
     body: body ? (typeof body === 'string' ? body : JSON.stringify(body)) : undefined,
   });
-  if (resp.status === 401) { gdriveSignOut(); throw new Error('Token expiré'); }
+  if (resp.status === 401) { forgetDriveToken(); throw new Error('Session Google expirée'); }
   return resp;
 }
 
@@ -2654,6 +2664,135 @@ async function gdriveDownload() {
   }
 }
 
+// =====================================================================
+// SYNCHRO ENTRE APPAREILS (v4.2) — fichier zenith-sync-live.json dans appData de Google Drive.
+// À l'ouverture, au retour sur l'app et 5 s après une modification : on lit le fichier, on fusionne
+// élément par élément (updatedAt le plus récent gagne, suppressions comprises, voir mergeSync),
+// on écrit chez soi ce qui vient d'ailleurs et on renvoie le fichier si l'autre appareil n'est pas à jour.
+// Pas de serveur ni de compte : seulement le dossier caché de Zenith sur le Drive de Bertrand.
+// =====================================================================
+const LS_DRIVE_TOKEN = 'zenith_gdrive_token';   // { token, exp } : jeton d'accès (1 h), pas un mot de passe
+const LS_DRIVE_LINKED = 'zenith_gdrive_linked';  // « Drive connecté » survit à l'expiration du jeton
+const LS_DEVICE_ID = 'zenith_device_id';
+const SYNC_DEBOUNCE_MS = 5000;
+const syncState = { running: false, again: false, timer: null, fileId: null, lastRun: 0 };
+
+function deviceId() {
+  let id = '';
+  try { id = localStorage.getItem(LS_DEVICE_ID) || ''; } catch (e) {}
+  if (!id) { id = (IS_NATIVE ? 'android-' : 'web-') + uid(); try { localStorage.setItem(LS_DEVICE_ID, id); } catch (e) {} }
+  return id;
+}
+function isDriveLinked() { try { return localStorage.getItem(LS_DRIVE_LINKED) === '1'; } catch (e) { return false; } }
+function rememberDriveToken(token, expiresIn = 3600) {
+  gdriveToken = token;
+  try { localStorage.setItem(LS_DRIVE_TOKEN, JSON.stringify({ token, exp: Date.now() + (Number(expiresIn) - 60) * 1000 })); } catch (e) {}
+}
+function forgetDriveToken() {
+  gdriveToken = null;
+  try { localStorage.removeItem(LS_DRIVE_TOKEN); } catch (e) {}
+}
+function restoreDriveSession() {
+  // Anciennes versions : le jeton était dans les réglages sans « connecté » mémorisé
+  if (settings.gdriveToken && !isDriveLinked()) { try { localStorage.setItem(LS_DRIVE_LINKED, '1'); } catch (e) {} delete settings.gdriveToken; saveSettings(); }
+  gdriveConnected = isDriveLinked();
+  try {
+    const t = JSON.parse(localStorage.getItem(LS_DRIVE_TOKEN) || 'null');
+    if (t?.token && t.exp > Date.now()) gdriveToken = t.token; else forgetDriveToken();
+  } catch (e) { forgetDriveToken(); }
+  updateSyncUI();
+  if (gdriveConnected) setSyncStatus('connected', settings.sync.last ? 'Synchronisé · ' + fmtBackupDate(settings.sync.last) : 'Connecté à Google Drive');
+}
+/** Jeton valide, renouvelé sans fenêtre sur Android ; sur le web, une fenêtre Google seulement après un appui. */
+async function ensureDriveToken({ interactive = false } = {}) {
+  if (gdriveToken) return gdriveToken;
+  if (!GDRIVE.CLIENT_ID) return null;
+  if (IS_NATIVE || interactive) {
+    try {
+      const { token, expiresIn } = await googleAccessToken(GDRIVE.SCOPES, IS_NATIVE && !interactive ? { silent: true } : { prompt: '' });
+      rememberDriveToken(token, expiresIn);
+      return token;
+    } catch (e) { return null; }
+  }
+  return null;
+}
+function scheduleSync(delay = SYNC_DEBOUNCE_MS) {
+  if (!gdriveConnected || settings.sync?.auto === false) return;
+  clearTimeout(syncState.timer);
+  syncState.timer = setTimeout(() => { syncState.timer = null; syncNow({ reason: 'change' }); }, delay);
+}
+// Écrit les éléments venus d'un autre appareil, sans les ré-horodater, et seulement s'ils sont
+// toujours plus récents que ce qu'il y a en base (l'utilisateur a pu modifier pendant la synchro).
+async function dbPutFromSync(store, items) {
+  if (!db || !items.length) return 0;
+  const tx = db.transaction(store, 'readwrite');
+  let n = 0;
+  for (const it of items) {
+    const cur = await tx.store.get(it.id);
+    if (!cur || String(it.updatedAt) > String(cur.updatedAt || '')) { await tx.store.put(it); n++; }
+  }
+  await tx.done;
+  return n;
+}
+
+async function syncNow({ interactive = false, reason = '' } = {}) {
+  if (!gdriveConnected || !GDRIVE.CLIENT_ID || !db) return false;
+  if (!interactive && settings.sync?.auto === false) return false;
+  if (!navigator.onLine) { setSyncStatus('error', 'Hors ligne : synchro à la reconnexion'); return false; }
+  if (syncState.running) { syncState.again = true; return false; }
+  syncState.running = true; clearTimeout(syncState.timer); syncState.timer = null;
+  let ok = false;
+  try {
+    const token = await ensureDriveToken({ interactive });
+    if (!token) { setSyncStatus('error', 'Session Google expirée : touche « Synchroniser maintenant »'); return false; }
+    setSyncStatus('syncing', 'Synchronisation…');
+    const [t, n, se] = await Promise.all(['tasks', 'notes', 'sessions'].map(dbGetAll));
+    const local = { tasks: t.map(normalizeTask), notes: n.map(normalizeNote), sessions: se.map(normalizeSession), completionDates: settings.completionDates || [] };
+    const run = async () => {
+      if (!syncState.fileId) syncState.fileId = (await findSyncFile(token))?.id || null;
+      const remote = syncState.fileId ? parseSyncFile(await readSyncFile(token, syncState.fileId)) : null;
+      return mergeSync(local, remote);
+    };
+    let res;
+    try { res = await run(); }
+    catch (e) { if (e.status !== 404) throw e; syncState.fileId = null; res = await run(); }   // fichier supprimé ailleurs
+    let received = 0;
+    for (const store of ['tasks', 'notes', 'sessions']) received += await dbPutFromSync(store, res.toLocal[store]);
+    if (res.completionDatesChanged) { settings.completionDates = res.merged.completionDates; updateStreak(); }
+    if (received || res.completionDatesChanged) {
+      await loadAllData(); buildFuseIndexes(); renderAll(); scheduleRemindersSoon();
+    }
+    if (res.toRemote) syncState.fileId = await writeSyncFile(token, syncState.fileId, JSON.stringify(buildSyncFile(res.merged, deviceId())));
+    settings.sync.last = nowIso(); saveSettings();
+    const time = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    setSyncStatus('connected', `Synchronisé · ${time}${received ? ` · ${received} reçu${received > 1 ? 's' : ''}` : ''}`);
+    if (interactive || (received && reason !== 'change')) {
+      showToast({ icon: 'ph-arrows-clockwise', title: 'Synchronisé', detail: received ? `${received} élément${received > 1 ? 's' : ''} reçu${received > 1 ? 's' : ''} de tes autres appareils` : 'Tout est à jour' });
+    }
+    ok = true;
+  } catch (e) {
+    if (e.status === 401) forgetDriveToken();
+    setSyncStatus('error', e.status === 401 ? 'Session Google expirée : touche « Synchroniser maintenant »' : 'Synchro impossible : ' + (e.message || 'erreur'));
+    if (interactive) showToast({ icon: 'ph-warning', title: 'Synchro impossible', detail: e.message || 'Réessaie plus tard' });
+  } finally {
+    syncState.running = false; syncState.lastRun = Date.now();
+    if (syncState.again) { syncState.again = false; scheduleSync(1500); }
+  }
+  return ok;
+}
+
+function initSync() {
+  restoreDriveSession();
+  if (gdriveConnected) setTimeout(() => syncNow({ reason: 'start' }), 1200);
+  document.addEventListener('visibilitychange', () => {
+    if (!gdriveConnected) return;
+    if (document.visibilityState === 'visible' && Date.now() - syncState.lastRun > 20000) syncNow({ reason: 'resume' });
+    // On quitte l'app avec une modification en attente : on l'envoie tout de suite
+    if (document.visibilityState === 'hidden' && syncState.timer) syncNow({ reason: 'leave' });
+  });
+  window.addEventListener('online', () => { if (gdriveConnected) syncNow({ reason: 'online' }); });
+}
+
 // ── UI helpers ────────────────────────────────────────────────────────
 function setSyncStatus(state, text) {
   const dot  = document.getElementById('syncDot');
@@ -2666,6 +2805,9 @@ function setSyncStatus(state, text) {
 function updateSyncUI() {
   const on  = gdriveConnected;
   document.getElementById('syncConnectBtn')?.style.setProperty('display', on ? 'none' : 'flex');
+  document.getElementById('syncNowBtn')?.style.setProperty('display', on ? 'flex' : 'none');
+  document.getElementById('syncAutoRow')?.style.setProperty('display', on ? 'flex' : 'none');
+  const auto = document.getElementById('syncAutoInput'); if (auto) auto.checked = settings.sync.auto !== false;
   document.getElementById('syncUploadBtn')?.style.setProperty('display', on ? 'flex' : 'none');
   document.getElementById('syncDownloadBtn')?.style.setProperty('display', on ? 'flex' : 'none');
   document.getElementById('syncDisconnectBtn')?.style.setProperty('display', on ? 'flex' : 'none');
@@ -2718,6 +2860,11 @@ setTimeout(() => {
   document.getElementById('syncUploadBtn')?.addEventListener('click', gdriveUpload);
   document.getElementById('syncDownloadBtn')?.addEventListener('click', gdriveDownload);
   document.getElementById('syncDisconnectBtn')?.addEventListener('click', gdriveSignOut);
+  document.getElementById('syncNowBtn')?.addEventListener('click', () => syncNow({ interactive: true, reason: 'manual' }));
+  document.getElementById('syncAutoInput')?.addEventListener('change', e => {
+    settings.sync.auto = e.target.checked; saveSettings();
+    if (e.target.checked) syncNow({ reason: 'auto-on' });
+  });
 
   // Restaurer CLIENT_ID depuis localStorage
   const savedCid = localStorage.getItem('zenith_gdrive_client_id');
@@ -3433,6 +3580,7 @@ async function initApp() {
 
   // Sauvegardes automatiques sur l'appareil
   initBackups();
+  initSync();
 
   // Couleurs du fond d'écran (Android 12+)
   if (IS_NATIVE) loadSystemColors();

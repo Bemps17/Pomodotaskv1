@@ -566,7 +566,7 @@
 
       <!-- Cloud Sync -->
       <div class="settings-section">
-        <div class="settings-section-title"><i class="ph ph-cloud" style="font-size:13px"></i> Sync cloud</div>
+        <div class="settings-section-title"><i class="ph ph-cloud" style="font-size:13px"></i> Synchro Google Drive</div>
         <div class="sync-status-bar" id="syncStatusBar">
           <span class="sync-dot" id="syncDot"></span>
           <span id="syncStatusText">Non connecté</span>
@@ -575,18 +575,25 @@
           <button class="btn-ghost full-width" id="syncConnectBtn" style="justify-content:flex-start;gap:10px">
             <i class="ph ph-google-logo" style="font-size:18px"></i> Connecter Google Drive
           </button>
+          <button class="btn-primary full-width" id="syncNowBtn" type="button" style="justify-content:center;gap:10px;display:none">
+            <i class="ph ph-arrows-clockwise" style="font-size:16px"></i> Synchroniser maintenant
+          </button>
+          <label id="syncAutoRow" style="display:none;gap:8px;align-items:center;font-size:.8rem;min-width:0">
+            <input type="checkbox" id="syncAutoInput" checked> <span style="min-width:0">Synchro automatique (ouverture, retour sur l'app, après chaque modification)</span>
+          </label>
           <button class="btn-ghost full-width" id="syncUploadBtn" style="justify-content:flex-start;gap:10px;display:none">
-            <i class="ph ph-cloud-arrow-up" style="font-size:16px"></i> Sauvegarder maintenant
+            <i class="ph ph-cloud-arrow-up" style="font-size:16px"></i> Envoyer une copie de sauvegarde
           </button>
           <button class="btn-ghost full-width" id="syncDownloadBtn" style="justify-content:flex-start;gap:10px;display:none">
-            <i class="ph ph-cloud-arrow-down" style="font-size:16px"></i> Restaurer depuis le cloud
+            <i class="ph ph-cloud-arrow-down" style="font-size:16px"></i> Restaurer la copie de sauvegarde
           </button>
           <button class="btn-danger" id="syncDisconnectBtn" style="display:none;width:100%;justify-content:center">
             <i class="ph ph-sign-out" style="font-size:14px"></i> Déconnecter
           </button>
         </div>
         <div style="margin-top:8px;font-size:.7rem;color:var(--text-3);line-height:1.6">
-          Les données sont sauvegardées dans un fichier <code style="background:var(--surface);padding:1px 4px;border-radius:3px">zenith-sync.json</code> sur ton Google Drive.
+          Connecte le même compte Google sur ton téléphone et ton ordinateur : tâches, notes et sessions se synchronisent par un fichier caché de Zenith sur ton Drive (dossier « appData », invisible ailleurs). La version la plus récente de chaque élément gagne, et une suppression se propage.
+          Pas de temps réel : la mise à jour arrive à l'ouverture, au retour sur l'app ou quelques secondes après une modification. Sur le web, Google demande de te reconnecter environ toutes les heures (un appui sur « Synchroniser maintenant »).
         </div>
       </div>
 

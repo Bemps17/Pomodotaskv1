@@ -137,6 +137,77 @@ export function isExpiredTombstone(x: Partial<Syncable>, now: number = Date.now(
   return !!x.deletedAt && now - Date.parse(x.deletedAt) > TOMBSTONE_TTL_MS;
 }
 
+// ── Synchro entre appareils (fichier dans le dossier appData de Google Drive) ──
+// Chaque appareil lit le fichier, fusionne élément par élément (updatedAt le plus récent gagne,
+// suppressions comprises), écrit chez lui ce qui vient d'ailleurs et renvoie le fichier si besoin.
+// La fusion est commutative : deux appareils qui écrivent en même temps finissent par converger.
+export const SYNC_FORMAT = 'zenith-sync';
+export const SYNC_VERSION = 1;
+export interface SyncData { tasks: Task[]; notes: Note[]; sessions: Session[]; completionDates: string[] }
+export interface SyncFile extends SyncData { format: typeof SYNC_FORMAT; version: number; savedAt: IsoStamp; device: string }
+export interface SyncResult {
+  merged: SyncData;
+  /** Éléments à écrire dans la base locale (venus de l'autre appareil) */
+  toLocal: { tasks: Task[]; notes: Note[]; sessions: Session[] };
+  completionDatesChanged: boolean;
+  /** Le fichier distant doit être réécrit */
+  toRemote: boolean;
+  counts: { received: number; sent: number };
+}
+
+/** Lit un fichier de synchro ; null s'il est absent, d'un autre format ou d'une version future. */
+export function parseSyncFile(raw: unknown): SyncData | null {
+  let d: Raw;
+  try { d = typeof raw === 'string' ? JSON.parse(raw) : raw as Raw; } catch { return null; }
+  if (!d || typeof d !== 'object' || d.format !== SYNC_FORMAT || !(Number(d.version) >= 1) || Number(d.version) > SYNC_VERSION) return null;
+  const list = <T>(v: unknown, fn: (x: Raw) => T): T[] => Array.isArray(v) ? v.filter(x => x && typeof x === 'object' && x.id).map(fn) : [];
+  return {
+    tasks: list(d.tasks, normalizeTask),
+    notes: list(d.notes, normalizeNote),
+    sessions: list(d.sessions, normalizeSession),
+    completionDates: Array.isArray(d.completionDates) ? d.completionDates.filter((x: unknown) => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x)) : []
+  };
+}
+
+export function buildSyncFile(data: SyncData, device: string, now: IsoStamp = nowIso()): SyncFile {
+  return { format: SYNC_FORMAT, version: SYNC_VERSION, savedAt: now, device, ...data };
+}
+
+/** Empreinte d'un élément pour savoir si deux versions sont identiques */
+const syncKey = (x: Partial<Syncable>) => `${x.updatedAt || ''}|${x.deletedAt || ''}`;
+
+export function mergeSync(local: SyncData, remote: SyncData | null, now: number = Date.now()): SyncResult {
+  const toLocal = { tasks: [] as Task[], notes: [] as Note[], sessions: [] as Session[] };
+  let sent = 0;
+  const one = <T extends Syncable>(l: T[], r: T[], out: T[]): T[] => {
+    const lMap = new Map(l.map(x => [x.id, x])), rMap = new Map(r.map(x => [x.id, x]));
+    const merged = mergeById(l, r).filter(x => !isExpiredTombstone(x, now));
+    for (const x of merged) {
+      const lx = lMap.get(x.id), rx = rMap.get(x.id);
+      if (!lx || syncKey(lx) !== syncKey(x)) out.push(x);          // nouveau ou plus récent ailleurs
+      if (!rx || syncKey(rx) !== syncKey(x)) sent++;               // à envoyer
+    }
+    return merged;
+  };
+  const r = remote ?? { tasks: [], notes: [], sessions: [], completionDates: [] };
+  const merged: SyncData = {
+    tasks: one(local.tasks, r.tasks, toLocal.tasks),
+    notes: one(local.notes, r.notes, toLocal.notes),
+    sessions: one(local.sessions, r.sessions, toLocal.sessions),
+    completionDates: [...new Set([...local.completionDates, ...r.completionDates])].sort()
+  };
+  const completionDatesChanged = merged.completionDates.length !== new Set(local.completionDates).size;
+  const remoteDatesStale = merged.completionDates.length !== new Set(r.completionDates).size;
+  // Des suppressions expirées à retirer du fichier distant le font aussi réécrire
+  const remoteCount = r.tasks.length + r.notes.length + r.sessions.length;
+  const mergedCount = merged.tasks.length + merged.notes.length + merged.sessions.length;
+  return {
+    merged, toLocal, completionDatesChanged,
+    toRemote: !remote || sent > 0 || remoteDatesStale || remoteCount > mergedCount,
+    counts: { received: toLocal.tasks.length + toLocal.notes.length + toLocal.sessions.length, sent }
+  };
+}
+
 // ── Import ───────────────────────────────────────────────────────────
 export function validateImportData(data: any): string[] {
   const errors: string[] = [];

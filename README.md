@@ -20,7 +20,7 @@ Application de productivité offline-first : gestion de tâches, timer Pomodoro,
 - **Sons** — alarme de fin de session au choix, son de tâche cochée, volumes ; annonces vocales personnalisables
 - **Sauvegardes** — automatiques sur l'appareil, export / import (fusionner ou remplacer), envoi auto sur Google Drive
 - **Ambiance sonore** — 7 vrais enregistrements libres de droits (pluie, orage, forêt, feu, café, vagues, espace) intégrés à l'app et disponibles hors ligne, ou un fichier audio à soi
-- **Cloud Sync** — sauvegarde JSON sur Google Drive (optionnel)
+- **Synchro Google Drive** — mêmes tâches et notes sur le téléphone et l'ordinateur, via le dossier caché de Zenith sur ton Drive (sans serveur ni compte)
 - **PWA** — installable, 100% offline grâce au Service Worker
 - **App Android** — via Capacitor : agenda du téléphone, partage vers Zenith, raccourcis, import Google Tasks (ce que tu dictes à Gemini). Voir [ANDROID.md](ANDROID.md)
 
