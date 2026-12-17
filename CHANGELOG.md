@@ -14,6 +14,18 @@ Le tag `vX.Y.Z` et la release GitHub sont créés automatiquement.
 
 ## [Non publié]
 
+## [4.6.1] - 2026-12-17
+
+### Corrigé
+- Accueil : la date tient toujours sur **une seule ligne** (taille réduite si besoin, puis forme abrégée « Mer. 30 sept. » sur les petits écrans).
+- Réglages : les boutons Sauvegarder / Exporter / Importer sont **empilés**, pleine largeur et plus hauts ; le texte ne sort plus des boutons.
+- Assistant (sans IA) : « et puis des pommes » donne « Pommes », « c'est urgent / important » sort du titre et met la priorité haute,
+  plus de « avant » orphelin après une date (« payer la facture avant vendredi »).
+
+### Tests
+- Dictées réalistes de l'assistant (ménage, courses, dates, priorité, question puis réponse) ; vrai appel Groq facultatif avec `GROQ_API_KEY`.
+- e2e : date et boutons des sauvegardes à 280 et 360 px, thèmes clair et sombre.
+
 ## [4.6.0] - 2026-12-17
 
 ### Modifié
@@ -350,7 +362,8 @@ Première version publiée de Zenith (reprise de Pomotaskv1, réorganisée en pl
 - Import / export JSON avec validation, sauvegarde et restauration sur Google Drive.
 - PWA installable et utilisable hors ligne (Service Worker).
 
-[Non publié]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.6.0...HEAD
+[Non publié]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.6.1...HEAD
+[4.6.1]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.6.0...v4.6.1
 [4.6.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.5.0...v4.6.0
 [4.5.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.4.1...v4.5.0
 [4.4.1]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.4.0...v4.4.1

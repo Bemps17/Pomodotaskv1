@@ -3590,6 +3590,32 @@ function initExternalInputs() {
 // ===================== AUJOURD'HUI =====================
 // Accueil : date, avancement, prochain rendez-vous, 3 priorités, retards, programme du jour.
 let _todayRaf = 0;
+// Date de l'accueil sur une seule ligne : on réduit la police (jusqu'à 20 px), puis on abrège (« mer. 17 déc. », jusqu'à 16 px)
+let todayDateShown = null;
+function fitTodayDate(now = todayDateShown || new Date()) {
+  todayDateShown = now;
+  const el = document.getElementById('todayDate');
+  if (!el) return;
+  const long = now.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+  el.textContent = long;
+  el.setAttribute('aria-label', long);
+  el.style.fontSize = '';
+  if (!el.clientWidth) return;   // onglet caché : on recalculera à l'affichage
+  const max = parseFloat(getComputedStyle(el).fontSize), min = Math.min(max, 20);
+  let size = max;
+  while (el.scrollWidth > el.clientWidth && size > min) { size -= 1; el.style.fontSize = size + 'px'; }
+  if (el.scrollWidth > el.clientWidth) {
+    el.textContent = now.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
+    el.style.fontSize = '';
+    size = max;
+    while (el.scrollWidth > el.clientWidth && size > 16) { size -= 1; el.style.fontSize = size + 'px'; }   // très petit écran : jusqu'à 16 px
+  }
+}
+window.addEventListener('resize', () => fitTodayDate());
+// La police Syne arrive après le premier rendu (plus large que la police de secours) : on recalcule à son arrivée
+document.fonts?.addEventListener?.('loadingdone', () => fitTodayDate());
+document.fonts?.load?.("800 28px Syne").then(() => fitTodayDate(), () => {});
+
 function renderTodaySoon() { cancelAnimationFrame(_todayRaf); _todayRaf = requestAnimationFrame(renderToday); }
 function renderToday() {
   const body = document.getElementById('todayBody');
@@ -3599,7 +3625,7 @@ function renderToday() {
   const today = todayStr(), now = new Date();
   const plan = todayPlan(tasks, today);
   document.getElementById('todayGreet').textContent = greeting(now.getHours());
-  document.getElementById('todayDate').textContent = now.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+  fitTodayDate(now);
   const ratio = plan.total ? plan.done / plan.total : 0;
   document.getElementById('todayRingFg').style.strokeDashoffset = String(119.4 * (1 - ratio));
   document.getElementById('todayRingText').textContent = `${plan.done}/${plan.total}`;

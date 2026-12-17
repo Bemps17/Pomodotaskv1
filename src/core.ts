@@ -494,7 +494,9 @@ export interface AssistantPlan {
 }
 export interface AssistantTurn { role: 'user' | 'assistant'; content: string }
 
-const LIST_SPLIT = /\s*(?:\n+|;|,|\s+(?:et|puis|ensuite|aussi|plus)\s+|\s+-\s+|•)\s*/i;
+const LIST_SPLIT = /\s*(?:\n+|;|,|\s+(?:et(?:\s+(?:puis|ensuite|aussi))?|puis|ensuite|aussi|plus)\s+|\s+-\s+|•)\s*/i;
+// Après le découpage, « et puis des pommes » commençant un élément (séparateur en tête)
+const LIST_LEAD = /^(?:et\s+)?(?:puis|ensuite|aussi)\s+/i;
 const LEAD_IN = /^(?:(?:bon|alors|bah|ben|donc|ok|voilà|voila)[\s,]+)*(?:(?:il )?faut (?:que )?(?:je|j')\s*|je dois\s+|je vais\s+|on va\s+|(?:je veux |j'aimerais )?(?:ajouter|rajouter|noter|créer)\s+(?:une |des |plusieurs )?(?:tâches?|taches?|trucs?)?\s*(?:pour|:)?\s*|rappelle-moi (?:de |d')?|pense à\s+)/i;
 // « il faut que je fasse » → « Faire » : subjonctifs courants remis à l'infinitif
 const SUBJ: Record<string, string> = { fasse: 'faire', aille: 'aller', prenne: 'prendre', achète: 'acheter', achete: 'acheter', appelle: 'appeler', range: 'ranger', nettoie: 'nettoyer', passe: 'passer', envoie: 'envoyer', paie: 'payer', paye: 'payer', prépare: 'préparer', prepare: 'préparer', finisse: 'finir', écrive: 'écrire', lise: 'lire', voie: 'voir', sorte: 'sortir', rende: 'rendre' };
@@ -505,6 +507,10 @@ function cleanItem(x: string): string {
 }
 const emptyPlanned = (title: string): PlannedTask => ({ title, dueDate: null, dueTime: null, priority: null, category: null, tags: [], recurrence: null, quadrant: null, notes: '', subtasks: [] });
 
+// « , c'est (très) urgent », « c'est important », « c'est pas pressé » en fin de phrase dictée
+const DICTATION_TAIL = /[\s,.;-]*(?:c'est|c’est|ce n'est|c'est pas|ce n’est)\s+(?:pas\s+)?(?:très\s+|super\s+|vraiment\s+)?(?:urgent|important|prioritaire|pressé|presse|essentiel)e?s?[\s.!]*$/iu;
+// Préposition orpheline une fois la date retirée : « payer la facture avant , … » → « payer la facture »
+const DANGLING_PREP = /\s+(?:avant|pour|d'ici|d’ici|au plus tard)\s*(?=[,.;]|$)/giu;
 /** Découpage local (sans IA) : « titre : a, b et c » ou une liste à la ligne → une tâche et ses sous-tâches. */
 export function localPlan(input: unknown, { today = todayStr(), categories = [] as string[] } = {}): AssistantPlan {
   const text = String(input || '').trim();
@@ -523,9 +529,13 @@ export function localPlan(input: unknown, { today = todayStr(), categories = [] 
     }
   }
   const q = parseQuickAdd(toInfinitive(head.trim().replace(LEAD_IN, '')), { today, categories });
-  const task: PlannedTask = { ...emptyPlanned(cleanItem(q.title) || cleanItem(head) || 'Nouvelle tâche'),
-    dueDate: q.dueDate, dueTime: q.dueTime, priority: q.priority, category: q.category, tags: q.tags, recurrence: q.recurrence, quadrant: q.quadrant };
-  task.subtasks = [...new Set(items.map(cleanItem).filter(x => x && x.length <= 120))].slice(0, 30);
+  // À l'oral, « c'est urgent » / « c'est important » qualifie la tâche : on le retire du titre (la matrice l'a déjà lu)
+  const words = detectEisenhower(head);
+  const title = cleanItem(q.title.replace(DICTATION_TAIL, '').replace(DANGLING_PREP, '')) || cleanItem(head) || 'Nouvelle tâche';
+  const task: PlannedTask = { ...emptyPlanned(title),
+    dueDate: q.dueDate, dueTime: q.dueTime, priority: q.priority ?? (words.important || words.urgent ? 'high' : null),
+    category: q.category, tags: q.tags, recurrence: q.recurrence, quadrant: q.quadrant };
+  task.subtasks = [...new Set(items.map(x => cleanItem(x.replace(LIST_LEAD, ''))).filter(x => x && x.length <= 120))].slice(0, 30);
   return { tasks: [task], question: null };
 }
 
