@@ -1,5 +1,6 @@
 // v4.0 : build Vite, service worker Workbox, bibliothèques et polices embarquées.
 import { test, expect } from '@playwright/test';
+import { goTab } from './helpers.mjs';
 
 function watchErrors(page) {
   const errors = [];
@@ -17,7 +18,7 @@ test('polices et icônes embarquées, graphiques chargés à la demande', async 
     .map(async f => [f, (await document.fonts.load(f, 'a')).length])));
   for (const [f, n] of fonts) expect(n, f).toBeGreaterThan(0);
 
-  await page.locator('.nav-item[data-tab="dashboard"]').click();
+  await goTab(page, 'dashboard');
   await expect.poll(() => page.evaluate(() => {
     const c = document.getElementById('chartCategories');
     return c && c.width > 0 && !!c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some(v => v !== 0);

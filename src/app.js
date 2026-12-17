@@ -62,7 +62,7 @@ const DEFAULT_SETTINGS = {
   theme: 'auto',                // 'dark' | 'light' | 'auto' (suit le téléphone)
   trueBlack: false,             // fond noir pur en thème sombre (écrans AMOLED)
   accentPreset: 0,
-  fontSize: 15,
+  fontSize: 16,                 // 16 = 100 % de la taille de texte du système (ne descend jamais en dessous)
   pomoDurations: { focus: 25, short: 5, long: 15 },
   currentSort: 'manual',
   filterPriority: ['high','med','low'],
@@ -150,6 +150,7 @@ function loadSettings() {
       settings.backup = { ...DEFAULT_SETTINGS.backup, ...(saved.backup || {}) };
       settings.reminders = { ...DEFAULT_SETTINGS.reminders, ...(saved.reminders || {}) };
       settings.sync = { ...DEFAULT_SETTINGS.sync, ...(saved.sync || {}) };
+      settings.fontSize = Math.max(16, Number(settings.fontSize) || 16);   // l'ancien défaut (15) devient 16 = 100 %
     }
   } catch(e) {}
 }
@@ -162,6 +163,11 @@ function saveSettings() {
 const darkQuery = window.matchMedia?.('(prefers-color-scheme: dark)');
 const THEME_ICONS = { dark: 'ph-moon', light: 'ph-sun', auto: 'ph-circle-half' };
 const THEME_LABELS = { dark: 'Thème sombre', light: 'Thème clair', auto: 'Thème automatique' };
+// Couleur de la barre système : celle du fond de l'app (variable CSS --bg), lue une fois le thème appliqué
+function syncThemeColor() {
+  const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+  if (bg) document.getElementById('metaThemeColor').content = bg;
+}
 function applyTheme(theme) {
   const resolved = resolveTheme(theme, !!darkQuery?.matches);
   const root = document.documentElement;
@@ -172,7 +178,7 @@ function applyTheme(theme) {
   themeBtn.innerHTML = `<i class="ph ${THEME_ICONS[theme] || THEME_ICONS.dark}"></i>`;
   themeBtn.setAttribute('aria-label', `${THEME_LABELS[theme] || THEME_LABELS.dark} (changer)`);
   themeBtn.title = THEME_LABELS[theme] || '';
-  document.getElementById('metaThemeColor').content = resolved === 'dark' ? (settings.trueBlack ? '#000000' : '#0f0f1a') : '#f3eeff';
+  syncThemeColor();
   document.querySelectorAll('#themeChoice [data-theme-choice]').forEach(b => b.classList.toggle('active', b.dataset.themeChoice === theme));
   setTimeout(() => root.classList.remove('theme-anim'), 500);
   if (chartsInitialized) setTimeout(renderCharts, 100);
@@ -185,8 +191,9 @@ function setTheme(theme) {
   applyTheme(theme); applyAccent(settings.accentPreset); renderAccentPresets(); saveSettings();
 }
 function applyFontSize(sz) {
-  // Write directly to html font-size → all rem/em units in the app scale
-  document.documentElement.style.fontSize = sz + 'px';
+  // 16 → 100 % : on écrit un pourcentage pour suivre la taille de texte du système ; jamais sous 100 %
+  sz = Math.min(22, Math.max(16, Number(sz) || 16));
+  document.documentElement.style.fontSize = (sz / 16 * 100) + '%';
   const preview = document.getElementById('fontSizePreview');
   if (preview) preview.textContent = sz + 'px';
   const slider = document.getElementById('fontSizeSlider');
@@ -365,7 +372,19 @@ function buildFuseIndexes() {
 
 const debouncedRenderTasks = debounce(() => renderTasks(), 150);
 
+// ===================== ÉTAT VIDE =====================
+// Un seul composant pour tous les écrans vides : icône Phosphor, une phrase, un bouton d'action facultatif.
+// `action` = clé de ACTIONS (data-act) ; `data` = attributs data-* passés à l'action. Tout le texte est échappé.
+function emptyState({ icon = 'tray', text = '', actionLabel = '', action = '', data = {}, compact = false } = {}) {
+  const attrs = Object.entries(data).map(([k, v]) => ` data-${escHtml(k)}="${escHtml(v)}"`).join('');
+  const btn = actionLabel && action
+    ? `<button type="button" class="btn-ghost" data-act="${escHtml(action)}"${attrs}><i class="ph ph-plus"></i> ${escHtml(actionLabel)}</button>`
+    : '';
+  return `<div class="empty-state${compact ? ' compact' : ''}"><div class="empty-icon"><i class="ph ${escHtml(icon.startsWith('ph-') ? icon : 'ph-' + icon)}"></i></div><p>${escHtml(text)}</p>${btn}</div>`;
+}
+
 // ===================== NAVIGATION =====================
+const MORE_TABS = ['notes', 'dashboard'];   // onglets rangés derrière « Plus » sur mobile
 function navigateTo(tab) {
   document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
@@ -373,6 +392,7 @@ function navigateTo(tab) {
   if (!panel) return;
   panel.classList.add('active');
   document.querySelector(`.nav-item[data-tab="${tab}"]`)?.classList.add('active');
+  document.getElementById('navMoreBtn')?.classList.toggle('active', MORE_TABS.includes(tab));
   if (anime) anime({ targets: panel, opacity:[0,1], translateY:[10,0], duration:280, easing:'easeOutCubic' });
   const fab = document.getElementById('fabBtn');
   const showFab = ['today','tasks','notes','agenda'].includes(tab);
@@ -387,7 +407,19 @@ function navigateTo(tab) {
   saveSettings();
 }
 
-document.querySelectorAll('.nav-item').forEach(btn => btn.addEventListener('click', () => navigateTo(btn.dataset.tab)));
+document.querySelectorAll('.nav-item[data-tab]').forEach(btn => btn.addEventListener('click', () => navigateTo(btn.dataset.tab)));
+
+// Feuille « Plus » : Notes, Stats et Réglages (sur mobile, 5 entrées dans la barre du bas)
+document.getElementById('navMoreBtn').addEventListener('click', () => openModal('moreModal'));
+document.querySelectorAll('[data-more-tab]').forEach(btn => btn.addEventListener('click', () => {
+  closeModal('moreModal');
+  navigateTo(btn.dataset.moreTab);
+}));
+document.getElementById('moreSettingsBtn').addEventListener('click', () => {
+  closeModal('moreModal');
+  renderSettingsPanel();
+  openModal('settingsModal');
+});
 
 // ===================== MODAL =====================
 // Fenêtres : le focus va dans la fenêtre à l'ouverture, y reste (Tab), Échap ferme,
@@ -460,7 +492,7 @@ function updateDrawerTagFilters() {
   const allTags = [...new Set(tasks.flatMap(t => t.tags || []))].sort();
   const container = document.getElementById('drawerTagFilters');
   if (!allTags.length) {
-    container.innerHTML = '<span style="font-size:.8rem;color:var(--text-3)">Aucun tag défini</span>';
+    container.innerHTML = '<span style="font-size:var(--fs-sm);color:var(--text-3)">Aucun tag défini</span>';
     return;
   }
   container.innerHTML = allTags.map(tag =>
@@ -773,7 +805,11 @@ function renderTasks() {
   list.style.display = isMatrix ? 'none' : '';
   matrix.style.display = isMatrix ? '' : 'none';
   if (isMatrix) { empty.style.display = 'none'; renderMatrix(filtered); return; }
-  if (!filtered.length) { list.innerHTML = ''; empty.style.display = 'block'; return; }
+  if (!filtered.length) {
+    list.innerHTML = '';
+    empty.innerHTML = emptyState({ icon: 'clipboard-text', text: 'Aucune tâche pour l\'instant.', actionLabel: 'Ajouter une tâche', action: 'addTask' });
+    empty.style.display = 'block'; return;
+  }
   empty.style.display = 'none';
   const pIcons = { high:'ph-arrow-up', med:'ph-minus', low:'ph-arrow-down' };
   const pLabels = { high:'Haute', med:'Moyenne', low:'Basse' };
@@ -1073,7 +1109,7 @@ function renderPomoHistory() {
   const container = document.getElementById('pomoHistory');
   const focusCount = sessions.filter(s => s.type==='focus').length;
   document.getElementById('pomoSessionCount').textContent = `${focusCount} session${focusCount!==1?'s':''}`;
-  if (!recent.length) { container.innerHTML = '<div style="color:var(--text-3);font-size:.87rem;text-align:center;padding:14px">Aucune session encore</div>'; return; }
+  if (!recent.length) { container.innerHTML = '<div style="color:var(--text-3);font-size:var(--fs-sm);text-align:center;padding:14px">Aucune session encore</div>'; return; }
   const labels = {focus:'Focus',short:'Pause courte',long:'Pause longue'};
   const badges = {focus:'badge-focus',short:'badge-short',long:'badge-long'};
   container.innerHTML = recent.map(s => {
@@ -1081,9 +1117,9 @@ function renderPomoHistory() {
     return `<div class="session-history-item">
       <div style="display:flex;align-items:center;gap:7px">
         <span class="session-type-badge ${badges[s.type]}">${labels[s.type]}</span>
-        ${task?`<span style="font-size:.73rem;color:var(--text-3)">${escHtml(task.title.slice(0,22))}</span>`:''}
+        ${task?`<span style="font-size:var(--fs-xs);color:var(--text-3)">${escHtml(task.title.slice(0,22))}</span>`:''}
       </div>
-      <span style="font-size:.73rem;color:var(--text-3)">${s.duration}min · ${relDate(s.date)}</span>
+      <span style="font-size:var(--fs-xs);color:var(--text-3)">${s.duration}min · ${relDate(s.date)}</span>
     </div>`;
   }).join('');
 }
@@ -1128,13 +1164,13 @@ SoundBank.configure({
     if (!tag) {
       tag = document.createElement('span');
       tag.id = 'soundEngineTag';
-      tag.style.cssText = 'font-size:.62rem;padding:2px 7px;border-radius:20px;font-weight:600;letter-spacing:.4px;margin-left:8px;vertical-align:middle;transition:all .3s';
+      tag.style.cssText = 'font-size:var(--fs-xs);padding:var(--space-1) var(--space-2);border-radius:var(--shape-full);font-weight:600;letter-spacing:.04em;margin-left:var(--space-2);vertical-align:middle;transition:background-color .3s, color .3s';
       document.querySelector('.sound-title')?.appendChild(tag);
     }
     const styles = {
-      file:  { text: 'RÉEL',     bg: 'rgba(105,240,174,.18)', color: 'var(--low)' },
-      synth: { text: 'SYNTHÈSE', bg: 'rgba(255,214,10,.18)',  color: '#e6c000' },
-      local: { text: 'LOCAL',    bg: 'rgba(139,92,246,.18)',  color: '#a78bfa' },
+      file:  { text: 'RÉEL',     bg: 'color-mix(in srgb, var(--success) 20%, transparent)', color: 'var(--success)' },
+      synth: { text: 'SYNTHÈSE', bg: 'color-mix(in srgb, var(--warning) 20%, transparent)', color: 'var(--warning)' },
+      local: { text: 'LOCAL',    bg: 'color-mix(in srgb, var(--info) 20%, transparent)',    color: 'var(--info)' },
     };
     const s = styles[mode] || styles.synth;
     tag.textContent = s.text;
@@ -1286,7 +1322,11 @@ function renderNotes() {
   list.className = isGrid ? 'notes-grid' : 'notes-list';
   document.getElementById('viewGrid').classList.toggle('active', isGrid);
   document.getElementById('viewList').classList.toggle('active', !isGrid);
-  if (!filtered.length) { list.innerHTML = ''; empty.style.display='block'; return; }
+  if (!filtered.length) {
+    list.innerHTML = '';
+    empty.innerHTML = emptyState({ icon: 'note-pencil', text: 'Aucune note pour l\'instant.', actionLabel: 'Ajouter une note', action: 'addNote' });
+    empty.style.display = 'block'; return;
+  }
   empty.style.display = 'none';
   list.innerHTML = filtered.map(n => {
     const preview = n.content ? n.content.replace(/[#*`_[\]!]/g,'').slice(0,90) : '';
@@ -1417,11 +1457,12 @@ function getChartColors() {
   const h = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--accent-h'))||26;
   const accent = `hsl(${h},100%,${d?50:45}%)`;
   const accent2 = `hsl(${h},100%,${d?65:55}%)`;
+  const tok = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();   // couleurs sémantiques du thème
   return {
     grid: d?'rgba(255,255,255,.04)':'rgba(0,0,0,.04)',
-    label: d?'rgba(240,240,255,.42)':'rgba(26,8,68,.42)',
+    label: d?'rgba(240,240,255,.7)':'rgba(26,8,68,.7)',
     accent, accent2,
-    palette: [accent, accent2, `hsl(${h-15},100%,${d?48:42}%)`, '#64B5F6','#A5D6A7','#CE93D8','#FFB74D']
+    palette: [accent, accent2, `hsl(${h-15},100%,${d?48:42}%)`, tok('--info'), tok('--success'), tok('--note-purple'), tok('--warning')]
   };
 }
 
@@ -1593,11 +1634,15 @@ function renderAgenda() {
           <button class="ag-mini-btn" title="Reporter à aujourd'hui" data-act="rescheduleToday" data-id="${escHtml(t.id)}"><i class="ph ph-arrow-bend-down-right"></i> Aujourd'hui</button>
         </div>`).join('')}</div>`;
     }
-    html += `<div class="ag-section"><div class="section-title"><i class="ph ph-sun-horizon"></i> Dans la journée</div>
-      ${allDay.length ? allDay.map(i => agendaItemHtml(i)).join('') : '<div class="ag-empty">Rien sans horaire.</div>'}</div>`;
-    html += `<div class="ag-section"><div class="section-title"><i class="ph ph-clock"></i> Horaires</div>
-      ${timed.length ? `<div class="ag-timeline">${timed.map(i => agendaItemHtml(i)).join('')}</div>` : '<div class="ag-empty">Aucun créneau planifié.</div>'}</div>`;
-    html += `<button class="btn-ghost ag-add" data-act="newTaskOn" data-date="${key}"><i class="ph ph-plus"></i> Planifier une tâche ce jour</button>`;
+    if (!allDay.length && !timed.length) {
+      html += `<div class="ag-section">${emptyState({ icon: 'calendar-blank', text: 'Rien de prévu ce jour.', actionLabel: 'Planifier une tâche', action: 'newTaskOn', data: { date: key } })}</div>`;
+    } else {
+      html += `<div class="ag-section"><div class="section-title"><i class="ph ph-sun-horizon"></i> Dans la journée</div>
+        ${allDay.length ? allDay.map(i => agendaItemHtml(i)).join('') : emptyState({ icon: 'sun-horizon', text: 'Rien sans horaire.', compact: true })}</div>`;
+      html += `<div class="ag-section"><div class="section-title"><i class="ph ph-clock"></i> Horaires</div>
+        ${timed.length ? `<div class="ag-timeline">${timed.map(i => agendaItemHtml(i)).join('')}</div>` : emptyState({ icon: 'clock', text: 'Aucun créneau planifié.', compact: true })}</div>`;
+      html += `<button class="btn-ghost ag-add" data-act="newTaskOn" data-date="${key}"><i class="ph ph-plus"></i> Planifier une tâche ce jour</button>`;
+    }
     body.innerHTML = html;
     return;
   }
@@ -2424,7 +2469,7 @@ function renderBackupSettings() {
 const wRestoreBackup = async (id, btn) => {
   const bk = backups.find(b => b.id === id); if (!bk) return;
   if (!btn.classList.contains('confirm')) {
-    btn.classList.add('confirm'); btn.innerHTML = '<span style="font-size:.7rem;font-weight:700">OK ?</span>';
+    btn.classList.add('confirm'); btn.innerHTML = '<span style="font-size:var(--fs-xs);font-weight:700">OK ?</span>';
     setTimeout(() => { if (btn.isConnected) { btn.classList.remove('confirm'); btn.innerHTML = '<i class="ph ph-arrow-counter-clockwise"></i>'; } }, 3000);
     return;
   }
@@ -2822,18 +2867,18 @@ function openSyncConfigModal() {
   div.id = 'syncConfigInline';
   div.innerHTML = `
     <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--shape-md);padding:12px;margin-top:8px">
-      <div style="font-size:.72rem;font-weight:700;color:var(--text-3);text-transform:uppercase;letter-spacing:.8px;margin-bottom:8px">
+      <div style="font-size:var(--fs-xs);font-weight:700;color:var(--text-3);text-transform:uppercase;letter-spacing:.8px;margin-bottom:8px">
         <i class="ph ph-key"></i> OAuth2 Client ID
       </div>
       <input type="text" id="clientIdInput" class="input" placeholder="xxxxxxxx.apps.googleusercontent.com"
-        value="${GDRIVE.CLIENT_ID}" style="font-size:13px;padding:8px 10px;margin-bottom:8px">
+        value="${GDRIVE.CLIENT_ID}" style="font-size:var(--fs-md);margin-bottom:8px">
       <div style="display:flex;gap:6px">
-        <button class="btn-primary" style="flex:1;font-size:13px;padding:9px"
+        <button class="btn-primary" style="flex:1;font-size:var(--fs-sm)"
           data-act="saveClientId"><i class="ph ph-check"></i> Enregistrer</button>
-        <button class="btn-ghost" style="padding:9px 12px;font-size:13px"
+        <button class="btn-ghost" style="font-size:var(--fs-sm)"
           data-act="closeSyncInline"><i class="ph ph-x"></i></button>
       </div>
-      <div style="font-size:.65rem;color:var(--text-3);margin-top:8px;line-height:1.6">
+      <div style="font-size:var(--fs-xs);color:var(--text-3);margin-top:8px;line-height:1.6">
         Crée un projet sur <strong>console.cloud.google.com</strong>,<br>
         active l'API Google Drive, génère un Client ID OAuth2<br>
         avec <em>https://&lt;ton-domaine&gt;</em> comme origine autorisée.
@@ -3178,10 +3223,12 @@ function renderToday() {
       </div></div>`;
   }
   html += `<div class="today-card"><div class="section-title"><i class="ph ph-star"></i> Priorités du jour</div>
-    ${plan.top.length ? plan.top.map(row).join('') : `<div class="today-empty">${plan.done ? 'Tout est fait pour aujourd\'hui. Bravo !' : 'Rien de prévu aujourd\'hui. Ajoute une tâche ou planifie celles en attente.'}</div>`}
+    ${plan.top.length ? plan.top.map(row).join('') : (plan.done
+      ? emptyState({ icon: 'confetti', text: 'Tout est fait pour aujourd\'hui. Bravo !', compact: true })
+      : emptyState({ icon: 'sun-horizon', text: 'Rien de prévu aujourd\'hui.', actionLabel: 'Ajouter une tâche', action: 'todayQuickAdd', compact: true }))}
     <div class="today-actions">
       ${plan.top[0] ? `<button class="today-btn primary" data-act="focusTask" data-id="${escHtml(plan.top[0].id)}"><i class="ph-fill ph-play"></i> Focus sur la 1re</button>` : ''}
-      <button class="today-btn" data-act="todayQuickAdd"><i class="ph ph-lightning"></i> Ajouter</button>
+      ${plan.top.length || plan.done ? '<button class="today-btn" data-act="todayQuickAdd"><i class="ph ph-lightning"></i> Ajouter</button>' : ''}
       <button class="today-btn" data-act="goTab" data-tab="agenda"><i class="ph ph-calendar-blank"></i> Agenda</button>
     </div></div>`;
   // Les tâches en retard déjà listées dans les priorités ne sont pas répétées
@@ -3191,7 +3238,7 @@ function renderToday() {
     html += `<div class="today-card"><div class="section-title" style="color:var(--high)"><i class="ph ph-warning"></i> En retard (${plan.overdue.length})<span class="spacer"></span>
       <button class="today-btn" data-act="planAllToday"><i class="ph ph-arrow-bend-down-right"></i> Tout pour aujourd'hui</button></div>
       ${lateRest.slice(0, 5).map(row).join('')}
-      ${lateRest.length > 5 ? `<div class="today-empty">+${lateRest.length - 5} autres dans l'agenda</div>` : ''}</div>`;
+      ${lateRest.length > 5 ? `<div class="today-more">+${lateRest.length - 5} autres dans l'agenda</div>` : ''}</div>`;
   }
   const timed = items.filter(it => !it.allDay);
   if (timed.length) {
@@ -3508,6 +3555,8 @@ const ACTIONS = {
   focusTask: d => focusOnTask(d.id),
   planAllToday: () => planAllOverdueToday(),
   goTab: d => navigateTo(d.tab),
+  addTask: () => openTaskModal(),
+  addNote: () => openNoteModal(),
   todayQuickAdd: () => { navigateTo('tasks'); document.getElementById('quickAddInput').focus(); },
   newTaskOn: d => openTaskModal(null, d.date),
   agendaDay: d => wAgendaGoDay(d.date),
