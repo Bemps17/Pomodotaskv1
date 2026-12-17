@@ -14,6 +14,22 @@ Le tag `vX.Y.Z` et la release GitHub sont créés automatiquement.
 
 ## [Non publié]
 
+## [4.6.0] - 2026-12-17
+
+### Modifié
+- **Assistant IA plus fiable** : le texte passe d'abord par un nettoyage local (« euh », « du coup », mots répétés)
+  et un calendrier calculé sur l'appareil (demain, samedi, lundi prochain = dates exactes), puis par le modèle
+  **GPT-OSS 120B** (raisonnement moyen) avec 7 exemples concrets : ménage + sous-tâches, liste de courses,
+  deux tâches sans rapport, rendez-vous sans date, tâche récurrente, demande trop vague.
+- **De vraies questions** : jusqu'à 3, avec des réponses en un geste (« Aujourd'hui », « Demain », « Pas de date »…).
+- **Le texte d'abord** : la dictée (bouton Dicter) arrive dans le champ pour relecture, plus d'envoi automatique.
+  Le micro du clavier Google reste la voie conseillée.
+- Paramètres › IA Groq : 120B conseillé par défaut, 20B en option « plus rapide ».
+
+### Ajouté
+- **« Ce que l'IA a compris »** : volet repliable qui montre le texte réellement envoyé, le modèle, la durée et la
+  réponse brute de l'IA.
+
 ## [4.5.0] - 2026-12-17
 
 ### Ajouté
@@ -334,7 +350,8 @@ Première version publiée de Zenith (reprise de Pomotaskv1, réorganisée en pl
 - Import / export JSON avec validation, sauvegarde et restauration sur Google Drive.
 - PWA installable et utilisable hors ligne (Service Worker).
 
-[Non publié]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.5.0...HEAD
+[Non publié]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.6.0...HEAD
+[4.6.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.5.0...v4.6.0
 [4.5.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.4.1...v4.5.0
 [4.4.1]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.4.0...v4.4.1
 [4.4.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.3.0...v4.4.0

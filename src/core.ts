@@ -392,7 +392,8 @@ export function quadrantFromWords(w: EisenhowerWords, dueDate: DateKey | null, t
 
 // ── Analyse IA (Groq, API compatible OpenAI) ─────────────────────────
 // Le cœur prépare la requête et vérifie la réponse ; l'appel réseau est dans src/ai/groq.js.
-export const GROQ_DEFAULT_MODEL = 'openai/gpt-oss-20b';
+export const GROQ_DEFAULT_MODEL = 'openai/gpt-oss-120b';   // plus fin en français que le 20B, ~0,1 centime par analyse
+export const GROQ_FAST_MODEL = 'openai/gpt-oss-20b';
 const QUADRANTS: Quadrant[] = ['do', 'plan', 'delegate', 'drop'];
 const nullable = (type: string, extra: Record<string, unknown> = {}) => ({ type: [type, 'null'], ...extra });
 export const GROQ_SCHEMA = {
@@ -488,6 +489,8 @@ export interface AssistantPlan {
   tasks: PlannedTask[];
   /** Question de précision à poser avant de créer (null = assez d'informations) */
   question: string | null;
+  /** Réponses en un appui proposées avec la question */
+  choices?: string[];
 }
 export interface AssistantTurn { role: 'user' | 'assistant'; content: string }
 
@@ -526,12 +529,31 @@ export function localPlan(input: unknown, { today = todayStr(), categories = [] 
   return { tasks: [task], question: null };
 }
 
+// Pré-traitement local : on enlève les tics de l'oral avant d'envoyer le texte au modèle.
+const FILLERS = /(?<=^|[\s,.;!?])(?:euh+|heu+|hum+|bah|ben|bon ben|bon alors|bon|alors|voilà|voila|du coup|en fait|genre|tu vois|tu sais|quoi|enfin bref|bref|okay|ok)(?=$|[\s,.;!?])/giu;
+export function cleanDictation(input: unknown): string {
+  let t = String(input || '').replace(/\r/g, '');
+  t = t.replace(FILLERS, ' ');
+  t = t.replace(/\b(\p{L}+)(\s+\1\b)+/giu, '$1');             // « le le », « je je »
+  t = t.replace(/[ \t]+/g, ' ').replace(/\s+([,.;!?])/g, '$1').replace(/([,;])\1+/g, '$1').replace(/^[\s,.;]+/gm, '');
+  return t.split('\n').map(l => l.trim()).filter(Boolean).join('\n').trim();
+}
+
+/** Repères de dates calculés localement (le modèle se trompe souvent de jour sinon) */
+export function dateCalendar(today: DateKey = todayStr()): string {
+  const out = [`aujourd'hui = ${DAYS_FR[parseKey(today).getDay()]} ${today}`, `demain = ${addDays(today, 1)}`, `après-demain = ${addDays(today, 2)}`];
+  for (let i = 1; i <= 7; i++) { const k = addDays(today, i); out.push(`${DAYS_FR[parseKey(k).getDay()]} = ${k}`); }
+  out.push(`ce week-end = ${nextWeekday(today, 6, false)}`, `lundi prochain / la semaine prochaine (début) = ${nextWeekday(today, 1)}`);
+  return out.join(' ; ');
+}
+
 export const ASSISTANT_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['tasks', 'question'],
+  required: ['tasks', 'question', 'choices'],
   properties: {
-    question: { type: ['string', 'null'], description: 'Une seule question courte si une information indispensable manque ou si la demande est ambiguë, sinon null' },
+    question: { type: ['string', 'null'], description: 'Une seule question courte (voir règles), sinon null' },
+    choices: { type: 'array', items: { type: 'string' }, description: '2 à 4 réponses courtes proposées avec la question (vide sans question)' },
     tasks: {
       type: 'array',
       items: {
@@ -539,7 +561,7 @@ export const ASSISTANT_SCHEMA = {
         additionalProperties: false,
         required: ['title', 'subtasks', 'dueDate', 'dueTime', 'priority', 'category', 'tags', 'recurrence', 'urgent', 'important', 'notes'],
         properties: {
-          title: { type: 'string', description: 'Tâche principale, courte, à l\'infinitif ou nominale (« Ménage », « Faire les courses »)' },
+          title: { type: 'string', description: 'Tâche principale, courte, verbe à l\'infinitif (« Faire le ménage », « Faire les courses »)' },
           subtasks: { type: 'array', items: { type: 'string' }, description: 'Étapes ou éléments de liste, un par entrée, courts, majuscule initiale' },
           dueDate: { type: ['string', 'null'], description: 'AAAA-MM-JJ ou null' },
           dueTime: { type: ['string', 'null'], description: 'HH:MM sur 24 h ou null' },
@@ -556,30 +578,67 @@ export const ASSISTANT_SCHEMA = {
   }
 };
 
+// Exemples donnés au modèle avant la vraie demande (« few-shot ») : c'est ce qui l'aide le plus à bien découper.
+// Les dates sont relatives au jour J (remplacées à l'envoi).
+type Ex = { u: string; a: Raw };
+const T0 = { dueDate: null, dueTime: null, priority: null, category: null, tags: [], recurrence: null, urgent: null, important: null, notes: '' };
+const ASSISTANT_EXAMPLES: Ex[] = [
+  { u: 'faut que je fasse le ménage aspirateur lave-vaisselle et ranger le linge',
+    a: { question: 'Pour quand, le ménage ?', choices: ["Aujourd'hui", 'Demain', 'Ce week-end', 'Pas de date'], tasks: [{ ...T0, title: 'Faire le ménage', subtasks: ['Passer l\'aspirateur', 'Lancer le lave-vaisselle', 'Ranger le linge'] }] } },
+  { u: 'je vais te dicter ma liste de courses pour demain du pain du lait des œufs des tomates et du papier toilette',
+    a: { question: null, choices: [], tasks: [{ ...T0, title: 'Faire les courses', dueDate: '{J+1}', subtasks: ['Pain', 'Lait', 'Œufs', 'Tomates', 'Papier toilette'] }] } },
+  { u: 'appeler le garage pour la révision et payer la facture EDF avant vendredi c\'est urgent',
+    a: { question: null, choices: [], tasks: [
+      { ...T0, title: 'Appeler le garage', notes: 'Pour la révision', subtasks: [] },
+      { ...T0, title: 'Payer la facture EDF', dueDate: '{VENDREDI}', priority: 'high', urgent: true, important: true, subtasks: [] }] } },
+  { u: 'rendez-vous chez le dentiste',
+    a: { question: 'C\'est quel jour et à quelle heure, le dentiste ?', choices: ['Demain', 'Cette semaine', 'Je ne sais pas encore'], tasks: [{ ...T0, title: 'Rendez-vous chez le dentiste', category: 'Santé', subtasks: [] }] } },
+  { u: 'préparer l\'anniversaire de Léa samedi acheter le gâteau les bougies envoyer les invitations et réserver la salle important',
+    a: { question: null, choices: [], tasks: [{ ...T0, title: 'Préparer l\'anniversaire de Léa', dueDate: '{SAMEDI}', priority: 'high', important: true, subtasks: ['Acheter le gâteau', 'Acheter les bougies', 'Envoyer les invitations', 'Réserver la salle'] }] } },
+  { u: 'sortir les poubelles tous les mardis soir',
+    a: { question: null, choices: [], tasks: [{ ...T0, title: 'Sortir les poubelles', dueDate: '{MARDI}', dueTime: '19:00', recurrence: 'weekly', subtasks: [] }] } },
+  { u: 'des trucs pour la maison',
+    a: { question: 'Quelles choses veux-tu faire pour la maison ?', choices: [], tasks: [] } },
+];
+function exampleDates(today: DateKey): Record<string, string> {
+  const wd = (n: number) => nextWeekday(today, n);
+  return { '{J+1}': addDays(today, 1), '{VENDREDI}': wd(5), '{SAMEDI}': wd(6), '{MARDI}': wd(2) };
+}
+
 export function buildAssistantBody(history: AssistantTurn[], { today = todayStr(), categories = [] as string[], model = GROQ_DEFAULT_MODEL, allowQuestion = true } = {}) {
-  const d = parseKey(today);
   const system = [
-    'Tu es l\'assistant de Zenith, une appli d\'organisation. L\'utilisateur dicte en français, souvent à l\'oral (hésitations, « bon », « voilà »). Tu transformes sa demande en tâches et renvoies uniquement le JSON demandé.',
-    `Aujourd'hui : ${DAYS_FR[d.getDay()]} ${today}. Un jour de semaine cité = sa prochaine occurrence.`,
+    'Tu es l\'assistant de Zenith, une appli d\'organisation personnelle. L\'utilisateur dicte en français à l\'oral (texte souvent sans ponctuation, avec des hésitations). Tu transformes sa demande en tâches et renvoies uniquement le JSON demandé.',
+    `Repères de dates : ${dateCalendar(today)}. Utilise-les tels quels.`,
     `Catégories possibles : ${categories.join(', ') || 'aucune'}.`,
-    'Règles :',
-    '- Une liste de choses à faire autour d\'un même thème = UNE tâche principale + des sous-tâches (« ménage : aspirateur, lave-vaisselle » → « Ménage » avec 2 sous-tâches ; une liste de courses → « Faire les courses » avec un article par sous-tâche).',
-    '- Des actions sans rapport entre elles = plusieurs tâches séparées.',
-    '- Enlève les mots de remplissage du titre (« il faut que je », « bon alors »). Ne mets pas la date ni l\'heure dans le titre.',
-    '- Heures : « 9h30 » → 09:30, « midi » → 12:00, « ce soir » → 19:00, « cet aprem » → 14:00 seulement si rien de plus précis. Une heure sans date = aujourd\'hui.',
-    '- priority : high si l\'utilisateur dit que c\'est prioritaire, important ou urgent ; low si « pas pressé », « quand j\'ai le temps » ; sinon null.',
+    'Découpage (le plus important) :',
+    '- Un thème + plusieurs choses à faire pour ce thème = UNE tâche principale + des sous-tâches (ménage, courses, préparer un événement, un déménagement…). Une liste de courses = « Faire les courses » + un article par sous-tâche.',
+    '- Des actions sans rapport entre elles = plusieurs tâches séparées, sans sous-tâches inventées.',
+    '- Le titre est court, commence par un verbe à l\'infinitif, sans date, heure, ni mots de remplissage. Les sous-tâches aussi, quand c\'est une action (« Passer l\'aspirateur »), ou juste l\'article pour des courses.',
+    '- N\'invente rien : pas de sous-tâche, de date ou d\'heure que l\'utilisateur n\'a pas dite.',
+    'Champs :',
+    '- Heures : « 9h30 » → 09:30, « midi » → 12:00, « ce soir » → 19:00, « ce matin » → 09:00. Une heure sans date = aujourd\'hui.',
+    '- priority : high si c\'est dit prioritaire, important ou urgent ; low si « pas pressé », « quand j\'ai le temps » ; sinon null.',
     '- urgent / important (matrice d\'Eisenhower) : true/false seulement si c\'est dit ou évident, sinon null.',
-    allowQuestion
-      ? '- question : pose UNE question courte seulement si une information indispensable manque vraiment (par exemple « Pour quand ? » quand il dit « bientôt » ou « la semaine prochaine » sans jour, ou une liste annoncée mais vide). Sinon null. Ne repose jamais une question déjà répondue. Même quand tu poses une question, remplis tasks avec ce que tu sais déjà.'
-      : '- question : toujours null (l\'utilisateur a déjà répondu, fais au mieux).',
+    allowQuestion ? [
+      'Questions (pose-les, c\'est utile) : pose UNE question courte, avec 2 à 4 réponses courtes dans choices, quand :',
+      '  • un rendez-vous, un appel ou un événement n\'a ni date ni heure ;',
+      '  • une date est floue (« bientôt », « la semaine prochaine », « un de ces jours ») ;',
+      '  • tu hésites entre une tâche avec sous-tâches et plusieurs tâches séparées ;',
+      '  • une liste est annoncée mais vide, ou la demande est trop vague pour créer une tâche utile.',
+      '  Sinon question = null et choices = []. Ne repose jamais une question à laquelle l\'utilisateur a déjà répondu. Même avec une question, remplis tasks avec ce que tu sais déjà.'
+    ].join('\n') : '- question : toujours null et choices vide (l\'utilisateur a déjà répondu, fais au mieux avec ce que tu sais).',
   ].join('\n');
+  const dates = exampleDates(today);
+  const fill = (o: Raw) => JSON.stringify(o).replace(/\{(J\+1|VENDREDI|SAMEDI|MARDI)\}/g, m => dates[m]);
+  const examples = ASSISTANT_EXAMPLES.flatMap(e => [{ role: 'user', content: e.u }, { role: 'assistant', content: fill(e.a) }]);
+  const turns = history.slice(-8).map(t => ({ role: t.role, content: t.role === 'user' ? cleanDictation(t.content).slice(0, 2000) : String(t.content).slice(0, 500) }));
   return {
     model,
-    temperature: 0,
-    max_completion_tokens: 1500,
-    ...(model.startsWith('openai/gpt-oss') ? { reasoning_effort: 'low' } : {}),
+    temperature: 0.2,
+    max_completion_tokens: 2500,
+    ...(model.startsWith('openai/gpt-oss') ? { reasoning_effort: 'medium' } : {}),
     response_format: { type: 'json_schema', json_schema: { name: 'plan', strict: true, schema: ASSISTANT_SCHEMA } },
-    messages: [{ role: 'system', content: system }, ...history.slice(-8).map(t => ({ role: t.role, content: String(t.content).slice(0, 2000) }))]
+    messages: [{ role: 'system', content: system }, ...examples, ...turns]
   };
 }
 
@@ -597,7 +656,8 @@ export function parseAssistantResult(raw: unknown, { today = todayStr(), categor
   }).filter(Boolean) as PlannedTask[];
   const question = typeof r.question === 'string' && r.question.trim() ? r.question.trim().slice(0, 200) : null;
   if (!tasks.length && !question) return null;
-  return { tasks, question };
+  const choices = question && Array.isArray(r.choices) ? [...new Set(r.choices.filter((c: unknown) => typeof c === 'string' && c.trim()).map((c: string) => c.trim().slice(0, 40)))].slice(0, 4) as string[] : [];
+  return { tasks, question, choices };
 }
 
 // ── Rappels (notifications Android) ──────────────────────────────────

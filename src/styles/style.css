@@ -1620,6 +1620,21 @@ input[type="checkbox"], input[type="radio"] { width:20px; height:20px; accent-co
 @media (prefers-reduced-motion: reduce) { .asst-mic.recording { animation:none; } }
 .asst-send:disabled { opacity:.45; }
 .asst-hint { font-size:var(--fs-xs); color:var(--text-3); margin-top:6px; line-height:1.5; overflow-wrap:anywhere; }
+/* Réponses rapides sous une question : elles passent à la ligne, jamais hors du cadre */
+.asst-choices { display:flex; flex-wrap:wrap; gap:var(--space-2); min-width:0; max-width:100%; }
+.asst-choice { max-width:100%; min-width:0; border-color:var(--accent); color:var(--accent); background:var(--accent-soft); }
+.asst-choice span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* « Ce que l'IA a compris » */
+.asst-debug { min-width:0; border:1px solid var(--border); border-radius:var(--shape-md); background:var(--surface); }
+.asst-debug summary { display:flex; align-items:center; gap:var(--space-2); min-height:var(--touch); padding:0 var(--space-3); font-size:var(--fs-sm); color:var(--text-2); cursor:pointer; list-style:none; }
+.asst-debug summary::-webkit-details-marker { display:none; }
+.asst-debug summary span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.asst-debug[open] summary { color:var(--accent); }
+.asst-debug-body { display:flex; flex-direction:column; gap:var(--space-2); padding:0 var(--space-3) var(--space-3); min-width:0; }
+.asst-debug-row { display:flex; flex-direction:column; gap:2px; min-width:0; }
+.asst-debug-k { font-size:var(--fs-xs); color:var(--text-3); }
+.asst-debug-v { font-size:var(--fs-sm); color:var(--text-1); overflow-wrap:anywhere; min-width:0; }
+.asst-debug-raw { margin:0; max-height:200px; overflow:auto; font-size:var(--fs-xs); line-height:1.45; white-space:pre-wrap; overflow-wrap:anywhere; color:var(--text-2); background:var(--bg); border-radius:var(--shape-sm); padding:var(--space-2); }
 .asst-preview { display:flex; flex-direction:column; gap:10px; margin-top:14px; min-width:0; }
 .asst-preview:empty { display:none; }
 .asst-preview-title { font-size:var(--fs-xs); font-weight:700; color:var(--text-3); text-transform:uppercase; letter-spacing:.6px; }

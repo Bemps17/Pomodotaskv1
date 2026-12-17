@@ -517,14 +517,15 @@ document.getElementById('fabBtn').addEventListener('click', () => {
 });
 
 // ===================== ASSISTANT (bouton +) =====================
-// On dicte ou on écrit librement ; Groq découpe en tâches + sous-tâches (ménage → aspirateur, lave-vaisselle),
-// devine date, heure, priorité et case de la matrice, et pose au plus 2 questions de précision.
-// Aperçu modifiable avant de créer. Sans clé ou hors ligne : découpage local (localPlan).
-const ASST_MAX_QUESTIONS = 2;
-const asst = { history: [], plan: null, questions: 0, presetDate: null, busy: false, source: 'local', rec: null };
+// On écrit (ou on dicte avec le micro du clavier) ; le texte est nettoyé (cleanDictation) puis Groq découpe
+// en tâches + sous-tâches (ménage → aspirateur, lave-vaisselle), devine date, heure, priorité et case de la
+// matrice, et pose au plus 3 questions avec réponses en un geste (choices). Aperçu modifiable avant de créer.
+// Sans clé ou hors ligne : découpage local (localPlan). « Ce que l'IA a compris » montre le texte envoyé.
+const ASST_MAX_QUESTIONS = 3;
+const asst = { history: [], plan: null, questions: 0, presetDate: null, busy: false, source: 'local', rec: null, choices: [], debug: null };
 
 function openAssistant(presetDate = null) {
-  Object.assign(asst, { history: [], plan: null, questions: 0, presetDate, busy: false });
+  Object.assign(asst, { history: [], plan: null, questions: 0, presetDate, busy: false, choices: [], debug: null });
   document.getElementById('asstInput').value = '';
   renderAssistant();
   openModal('assistantModal');
@@ -538,6 +539,11 @@ function renderAssistant() {
     + (asst.busy ? '<div class="asst-bubble assistant busy"><i class="ph ph-sparkle" aria-hidden="true"></i><span>Je réfléchis…</span></div>' : '');
   const input = document.getElementById('asstInput');
   const waitingAnswer = asst.history.at(-1)?.role === 'assistant';
+  // Réponses en un geste sous la dernière question
+  if (waitingAnswer && !asst.busy && asst.choices.length) {
+    chat.insertAdjacentHTML('beforeend', `<div class="asst-choices" role="group" aria-label="Réponses rapides">${asst.choices.map((c, i) =>
+      `<button class="chip asst-choice" type="button" data-choice="${i}"><span>${escHtml(c)}</span></button>`).join('')}</div>`);
+  }
   input.placeholder = waitingAnswer ? 'Ta réponse…' : asst.plan ? 'Ajouter ou corriger quelque chose…' : 'Dis ou écris ce que tu dois faire… ex. « Ménage demain matin : aspirateur, lave-vaisselle »';
   document.getElementById('asstSend').disabled = asst.busy || !input.value.trim();
   document.querySelector('#asstSend span').textContent = waitingAnswer ? 'Répondre' : asst.plan ? 'Mettre à jour' : 'Analyser';
@@ -545,10 +551,24 @@ function renderAssistant() {
   const mic = micMode();
   document.getElementById('asstMic').style.display = mic ? '' : 'none';
   hint.textContent = !groqConfig.key
-    ? 'Sans clé Groq (Paramètres › IA Groq), découpage simple : « Titre : élément, élément ». Le micro du clavier marche aussi.'
-    : mic === 'whisper' ? 'Appuie sur Dicter, parle, puis appuie à nouveau. Le micro du clavier Google marche aussi.'
-    : 'Astuce : le micro du clavier Google marche aussi.';
+    ? 'Sans clé Groq (Paramètres › IA Groq), découpage simple : « Titre : élément, élément ». Dicte avec le micro du clavier.'
+    : 'Dicte avec le micro du clavier Google, relis, puis Analyser. Tu peux tout dire d\'un coup : « ménage demain, aspirateur et vaisselle ».';
+  renderAssistantDebug();
   renderAssistantPreview();
+}
+// « Ce que l'IA a compris » : texte réellement envoyé, modèle, durée, réponse brute (tout échappé)
+function renderAssistantDebug() {
+  const box = document.getElementById('asstDebug');
+  const d = asst.debug;
+  if (!d) { box.hidden = true; return; }
+  box.hidden = false;
+  const label = asst.source === 'ai' ? `${d.model || 'Groq'} · ${(d.ms / 1000).toFixed(1)} s` : 'analyse locale (sans IA)';
+  let raw = d.raw || '';
+  try { raw = JSON.stringify(JSON.parse(raw), null, 2); } catch { /* texte brut */ }
+  document.getElementById('asstDebugBody').innerHTML = `
+    <div class="asst-debug-row"><span class="asst-debug-k">Texte envoyé</span><span class="asst-debug-v">${escHtml(d.sent || '—')}</span></div>
+    <div class="asst-debug-row"><span class="asst-debug-k">Moteur</span><span class="asst-debug-v">${escHtml(label)}</span></div>
+    ${raw ? `<pre class="asst-debug-raw">${escHtml(raw)}</pre>` : ''}`;
 }
 function renderAssistantPreview() {
   const box = document.getElementById('asstPreview');
@@ -592,11 +612,14 @@ async function assistantSend() {
   asst.history.push({ role: 'user', content: text });
   asst.busy = true; renderAssistant();
   const allowQuestion = asst.questions < ASST_MAX_QUESTIONS;
-  const { plan, source, error } = await assistantPlan(asst.history, { categories: asstCategories(), allowQuestion });
-  asst.busy = false; asst.source = source;
+  const { plan, source, error, debug } = await assistantPlan(asst.history, { categories: asstCategories(), allowQuestion });
+  asst.busy = false; asst.source = source; asst.debug = debug || null; asst.choices = [];
   if (asst.presetDate) plan.tasks.forEach(t => { if (!t.dueDate) t.dueDate = asst.presetDate; });
   if (plan.tasks.length) asst.plan = plan;
-  if (source === 'ai' && plan.question && allowQuestion) { asst.questions++; asst.history.push({ role: 'assistant', content: plan.question }); }
+  if (source === 'ai' && plan.question && allowQuestion) {
+    asst.questions++; asst.history.push({ role: 'assistant', content: plan.question });
+    asst.choices = plan.choices || [];
+  }
   if (error) showToast({ icon: 'ph-warning', title: 'Analyse locale', detail: error });
   renderAssistant();
   if (asst.history.at(-1)?.role === 'assistant') input.focus({ preventScroll: true });
@@ -645,11 +668,15 @@ function setMicState(state) {
   btn.setAttribute('aria-pressed', state === 'recording' ? 'true' : 'false');
   document.getElementById('asstMicLabel').textContent = state === 'recording' ? 'Terminer' : state === 'busy' ? 'Écoute…' : 'Dicter';
 }
+// La dictée est déposée dans le champ pour relecture : jamais d'envoi automatique
 function appendDictation(text) {
+  if (!text) return;
   const input = document.getElementById('asstInput');
   input.value = (input.value.trim() ? input.value.trim() + ' ' : '') + text;
   renderAssistant();
-  if (text) assistantSend();
+  input.focus({ preventScroll: true });
+  input.setSelectionRange(input.value.length, input.value.length);
+  showToast({ icon: 'ph-microphone', title: 'Dictée ajoutée', detail: 'Relis ou corrige, puis Analyser' });
 }
 async function toggleDictation() {
   if (asst.rec) { asst.rec.stop(); return; }
@@ -696,6 +723,12 @@ function initAssistant() {
   document.getElementById('asstSend').addEventListener('click', assistantSend);
   document.getElementById('asstMic').addEventListener('click', toggleDictation);
   document.getElementById('asstCreateBtn').addEventListener('click', assistantCreate);
+  document.getElementById('asstChat').addEventListener('click', e => {
+    const b = e.target.closest('[data-choice]'); if (!b || asst.busy) return;
+    const choice = asst.choices[Number(b.dataset.choice)]; if (!choice) return;
+    input.value = choice;
+    assistantSend();
+  });
   document.getElementById('asstManualBtn').addEventListener('click', () => {
     const t = asst.plan?.tasks[0];
     closeModal('assistantModal');

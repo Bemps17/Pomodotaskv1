@@ -36,7 +36,7 @@ describe('urgent / important dans le texte (analyse locale)', () => {
 describe('requête Groq', () => {
   it('schéma strict et contexte du jour', () => {
     const body = buildGroqBody('Dentiste demain', opts);
-    expect(body.model).toBe('openai/gpt-oss-20b');
+    expect(body.model).toBe('openai/gpt-oss-120b');
     expect(body.response_format.json_schema.strict).toBe(true);
     expect(body.messages[0].content).toContain('mercredi 2026-12-16');
     expect(body.messages[0].content).toContain('Santé');

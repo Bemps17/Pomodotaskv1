@@ -263,6 +263,10 @@
         </div>
         <div class="asst-hint" id="asstHint"></div>
       </div>
+      <details class="asst-debug" id="asstDebug" hidden>
+        <summary><i class="ph ph-eye" aria-hidden="true"></i><span>Ce que l'IA a compris</span></summary>
+        <div class="asst-debug-body" id="asstDebugBody"></div>
+      </details>
       <div class="asst-preview" id="asstPreview"></div>
       <div class="asst-footer">
         <button class="btn-ghost asst-manual" id="asstManualBtn" type="button"><i class="ph ph-pencil-simple"></i><span>Formulaire complet</span></button>
@@ -687,8 +691,8 @@
         </div>
         <div class="groq-row">
           <select class="input" id="groqModelInput" aria-label="Modèle Groq">
-            <option value="openai/gpt-oss-20b">GPT-OSS 20B · rapide</option>
-            <option value="openai/gpt-oss-120b">GPT-OSS 120B · précis</option>
+            <option value="openai/gpt-oss-120b">GPT-OSS 120B · précis (conseillé)</option>
+            <option value="openai/gpt-oss-20b">GPT-OSS 20B · plus rapide</option>
           </select>
           <button class="btn-ghost" id="groqTestBtn" type="button">Tester</button>
         </div>
