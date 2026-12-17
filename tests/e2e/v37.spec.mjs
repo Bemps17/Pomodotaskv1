@@ -81,11 +81,11 @@ test('thème auto : suit le système, et noir pur en sombre', async ({ page }) =
 test('fenêtre de tâche : focus dedans, Échap ferme et rend le focus', async ({ page }) => {
   await openApp(page);
   const fab = page.locator('#fabBtn');
-  await fab.click();
-  await expect(page.locator('#taskModal')).toHaveClass(/open/);
-  await expect(page.locator('#taskTitleInput')).toBeFocused();
+  await fab.click();   // le + ouvre l'assistant (v4.5), prêt à écrire ou dicter
+  await expect(page.locator('#assistantModal')).toHaveClass(/open/);
+  await expect(page.locator('#asstInput')).toBeFocused();
   await page.keyboard.press('Escape');
-  await expect(page.locator('#taskModal')).not.toHaveClass(/open/);
+  await expect(page.locator('#assistantModal')).not.toHaveClass(/open/);
   await expect(fab).toBeFocused();
 });
 

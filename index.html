@@ -244,6 +244,34 @@
 </div>
 
 <!-- TASK MODAL -->
+<!-- ASSISTANT (bouton +) : dicter ou écrire, l'IA découpe en tâches et sous-tâches -->
+<div class="modal-overlay" id="assistantModal" role="dialog" aria-modal="true" aria-labelledby="assistantTitle">
+  <div class="sheet">
+    <div class="sheet-handle"></div>
+    <div class="sheet-header">
+      <span class="sheet-title" id="assistantTitle"><i class="ph ph-sparkle"></i> Nouvelle tâche</span>
+      <button class="sheet-close-btn" data-act="closeModal" data-modal="assistantModal" aria-label="Fermer"><i class="ph ph-x"></i></button>
+    </div>
+    <div class="sheet-body">
+      <div class="asst-chat" id="asstChat" aria-live="polite"></div>
+      <div class="asst-composer">
+        <label for="asstInput" class="sr-only">Ce que tu dois faire</label>
+        <textarea class="input asst-input" id="asstInput" rows="3" placeholder="Dis ou écris ce que tu dois faire… ex. « Ménage demain matin : aspirateur, lave-vaisselle »"></textarea>
+        <div class="asst-actions">
+          <button class="asst-mic" id="asstMic" type="button" aria-label="Dicter"><i class="ph ph-microphone"></i><span id="asstMicLabel">Dicter</span></button>
+          <button class="btn-primary asst-send" id="asstSend" type="button" disabled><i class="ph ph-magic-wand"></i><span>Analyser</span></button>
+        </div>
+        <div class="asst-hint" id="asstHint"></div>
+      </div>
+      <div class="asst-preview" id="asstPreview"></div>
+      <div class="asst-footer">
+        <button class="btn-ghost asst-manual" id="asstManualBtn" type="button"><i class="ph ph-pencil-simple"></i><span>Formulaire complet</span></button>
+        <button class="btn-primary asst-create" id="asstCreateBtn" type="button" style="display:none"><i class="ph ph-check"></i><span id="asstCreateLabel">Créer</span></button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div class="modal-overlay" id="taskModal" role="dialog" aria-modal="true" aria-labelledby="taskModalTitle">
   <div class="sheet">
     <div class="sheet-handle"></div>

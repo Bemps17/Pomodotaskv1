@@ -6,6 +6,7 @@ Application de productivité offline-first : gestion de tâches, timer Pomodoro,
 
 - **Aujourd'hui** — écran d'accueil : 3 priorités du jour, prochaine échéance, retards à rattraper en un appui, progression du jour
 - **Material You** — couleurs du fond d'écran sur Android 12+, thème auto (suit le téléphone), noir pur AMOLED
+- **Assistant (bouton +)** — dicte ou écris librement : l'IA Groq en fait une tâche et ses sous-tâches (ménage → aspirateur, lave-vaisselle ; courses → la liste), avec date, priorité et matrice, et demande une précision si besoin
 - **Saisie rapide** — « Dentiste demain 9h30 #santé !haute tous les mois » : date, heure, catégorie, priorité et répétition comprises (voir plus bas)
 - **Rappels Android** — notification à l'heure d'une tâche (ou avant), avec « Fait » et « Reporter 1 h » ; résumé du matin
 - **Agenda** — vues Jour / Semaine / Mois, boîte « À planifier » pour les tâches sans date, tâches en retard avec report en un clic, glisser-déposer d'un jour à l'autre en vue semaine

@@ -2,7 +2,7 @@
 // Pas de serveur : la clé est saisie dans les Paramètres et reste dans le localStorage de l'appareil
 // (hors des réglages exportés et des sauvegardes Drive). Sans clé, hors ligne, trop lent ou en erreur :
 // on garde l'analyse locale (parseQuickAdd).
-import { buildGroqBody, mergeGroqResult, parseQuickAdd, GROQ_DEFAULT_MODEL, todayStr } from '../core';
+import { buildGroqBody, mergeGroqResult, parseQuickAdd, GROQ_DEFAULT_MODEL, todayStr, buildAssistantBody, parseAssistantResult, localPlan } from '../core';
 
 export const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
 const LS_KEY = 'zenith_groq_key';
@@ -53,4 +53,41 @@ export async function smartParse(text, { categories = [], today = todayStr(), ap
   } catch (e) {
     return { result: local, source: 'local', error: e?.name === 'AbortError' ? 'Groq trop lent' : (e?.message || 'Groq indisponible') };
   }
+}
+
+/**
+ * Assistant du bouton + : conversation → plan de tâches (avec sous-tâches) ou question de précision.
+ * @param {{ role: 'user' | 'assistant', content: string }[]} history
+ * @returns {Promise<{ plan: import('../core').AssistantPlan, source: 'ai' | 'local', error?: string }>}
+ */
+export async function assistantPlan(history, { categories = [], today = todayStr(), apiKey = groqConfig.key, model = groqConfig.model,
+  allowQuestion = true, timeoutMs = 12000, fetchImpl = globalThis.fetch, online = globalThis.navigator?.onLine ?? true } = {}) {
+  const userText = history.filter(t => t.role === 'user').map(t => t.content).join('\n');
+  const local = () => localPlan(userText, { today, categories });
+  if (!apiKey || !online || !fetchImpl) return { plan: local(), source: 'local' };
+  try {
+    const content = await groqChat(buildAssistantBody(history, { today, categories, model, allowQuestion }), { apiKey, timeoutMs, fetchImpl });
+    const plan = parseAssistantResult(content, { today, categories });
+    return plan ? { plan, source: 'ai' } : { plan: local(), source: 'local', error: 'Réponse Groq illisible' };
+  } catch (e) {
+    return { plan: local(), source: 'local', error: e?.name === 'AbortError' ? 'Groq trop lent' : (e?.message || 'Groq indisponible') };
+  }
+}
+
+export const GROQ_STT_URL = 'https://api.groq.com/openai/v1/audio/transcriptions';
+/** Transcription d'un enregistrement (Whisper sur Groq) → texte */
+export async function transcribe(blob, { apiKey = groqConfig.key, timeoutMs = 20000, fetchImpl = globalThis.fetch } = {}) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const form = new FormData();
+    const ext = (blob.type.split('/')[1] || 'webm').split(';')[0];
+    form.append('file', blob, `dictee.${ext}`);
+    form.append('model', 'whisper-large-v3-turbo');
+    form.append('language', 'fr');
+    form.append('response_format', 'json');
+    const res = await fetchImpl(GROQ_STT_URL, { method: 'POST', headers: { Authorization: `Bearer ${apiKey}` }, body: form, signal: ctrl.signal });
+    if (!res.ok) throw new Error(res.status === 401 ? 'Clé Groq refusée' : `Transcription : erreur ${res.status}`);
+    return String((await res.json())?.text || '').trim();
+  } finally { clearTimeout(timer); }
 }
