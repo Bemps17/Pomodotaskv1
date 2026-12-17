@@ -50,6 +50,8 @@ Après un échec, ne relance que le test qui a échoué ; la suite complète seu
 - Boutons dans une rangée : `flex-shrink:0` ; chips d'une rangée qui défile : `flex-shrink:0`.
 - Jamais `left:50%; transform:translateX(-50%)` sur un élément `fixed` à largeur auto (limite la largeur à 50vw) :
   utiliser `left:16px; right:16px; margin-inline:auto; width:fit-content`.
+- Design (4.3) : utiliser les jetons de `style.css` (`--fs-*`, `--space-*`, `--shape-*`, `--success/--warning/--danger/--info`, `--on-accent`), jamais de texte < 12 px,
+  cibles tactiles ≥ 44 px (`--touch`), pas de `transition: all`, pas de couleur en dur.
 - Le bloc « ANTI-DÉBORDEMENT » en fin de `style.css` regroupe ces règles. Vérifier en **360 px de large** avec des
   titres très longs et un mot sans espace (voir `tests/e2e/v41.spec.mjs`), en thème sombre et clair.
 

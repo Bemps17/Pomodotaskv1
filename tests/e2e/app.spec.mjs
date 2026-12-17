@@ -1,5 +1,6 @@
 // Parcours de base dans un vrai navigateur, servi avec la CSP de production (scripts/serve.mjs).
 import { test, expect } from '@playwright/test';
+import { goTab } from './helpers.mjs';
 
 // Échoue sur toute erreur JavaScript non rattrapée et toute violation de la CSP.
 // (Les services Google peuvent être injoignables en CI : leurs erreurs réseau sont ignorées.)
@@ -42,7 +43,7 @@ test('l\'app démarre sans erreur ni violation de CSP', async ({ page }) => {
   const errors = watchErrors(page);
   await openApp(page);
   for (const tab of ['agenda', 'pomodoro', 'notes', 'dashboard', 'tasks']) {
-    await page.locator(`.nav-item[data-tab="${tab}"]`).click();
+    await goTab(page, tab);
   }
   await page.waitForTimeout(300);
   expect(errors).toEqual([]);
@@ -87,7 +88,7 @@ test('une tâche supprimée disparaît mais reste marquée en base (suppression 
 test('l\'aperçu Markdown d\'une note n\'exécute pas de script', async ({ page }) => {
   const errors = watchErrors(page);
   await openApp(page);
-  await page.locator('.nav-item[data-tab="notes"]').click();
+  await goTab(page, 'notes');
   await page.locator('#fabBtn').click();
   await page.locator('#noteTitleInput').fill('Piège');
   await page.locator('#noteContentInput').fill('**gras** <img src="x" onerror="window.__xss = 1"> <script>window.__xss = 2</script>');
@@ -151,7 +152,7 @@ test('les boutons générés (agenda, note → tâche) répondent sans onclick e
   await page.locator('#saveTaskBtn').click();
   await expect(page.locator('#agendaBody')).toContainText('Depuis l\'agenda');
   // Note → tâche
-  await page.locator('.nav-item[data-tab="notes"]').click();
+  await goTab(page, 'notes');
   await page.locator('#fabBtn').click();
   await page.locator('#noteTitleInput').fill('Idée');
   await page.locator('#saveNoteBtn').click();

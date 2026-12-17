@@ -14,6 +14,30 @@ Le tag `vX.Y.Z` et la release GitHub sont créés automatiquement.
 
 ## [Non publié]
 
+## [4.3.0] - 2026-12-17
+
+### Changé — Design : lisibilité et aération
+- **Plus d'air sur mobile** : cartes de tâches, d'événements et de notes plus hautes (marges intérieures ≥ 16 px),
+  16 px minimum entre les cartes, 24 px entre les sections, marges de page de 16 px. On scrolle un peu plus, c'est voulu.
+- **Texte lisible** : échelle typographique à 6 paliers (12 / 14 / 16 / 20 / 28 / 48 px). Plus aucun texte sous 12 px
+  (barre du bas, titres de section, pastilles, calendrier…). Letter-spacing simplifié.
+- **Contrastes** : textes secondaires relevés (≥ 4,5:1 sur le fond et les cartes, calcul fait pour le thème sombre et le clair).
+- **Minuteur** : chiffres de largeur fixe (`tabular-nums`) pour qu'il ne « saute » plus ; letter-spacing trop serré supprimé.
+- **Polices** : Syne réservée au logo, aux grands titres et au minuteur ; DM Sans partout ailleurs.
+- **Cibles tactiles ≥ 44 px** : boutons d'action des tâches, fermeture des feuilles, icônes de l'en-tête, pastilles de filtre,
+  cases à cocher, sélecteurs de couleur, boutons +/− des durées, curseurs… (zone élargie sans changer le dessin quand c'est possible).
+  Les durées Pomodoro des réglages passent sur une ligne chacune ; les actions d'une tâche passent sous son titre.
+- **Barre du bas à 5 entrées** : Aujourd'hui, Agenda, Tâches, Focus et **Plus** (feuille avec Notes, Stats et Réglages).
+  « Plus » est actif quand on est sur Notes ou Stats. Sur ordinateur (≥ 1024 px), toutes les entrées restent dans la barre latérale.
+- **États vides** : un seul composant (icône, une phrase, un bouton d'action) pour Aujourd'hui, Tâches, Agenda et Notes.
+- **Jetons de design** : espacements (grille de 4 px), rayons, 3 ombres, couleurs sémantiques (succès, alerte, danger, info),
+  couleurs des quadrants d'Eisenhower et des notes pour les thèmes sombre et clair ; `--on-accent` pour le texte sur l'accent.
+  Les couleurs en dur sont remplacées (graphiques compris).
+- `transition: all` remplacé par des propriétés explicites ; `text-wrap: balance` sur les titres, `pretty` sur les paragraphes.
+- La couleur de la barre système (`theme-color`) est lue depuis le fond réel de l'app, thème et noir pur compris.
+- **Taille du texte** : le réglage suit désormais la taille de texte du système (100 % = 16 px) et va de 100 % à 138 % ;
+  il ne descend plus sous 100 % pour que le plus petit texte reste à 12 px. L'ancien réglage « 15 px » devient 100 %.
+
 ## [4.2.0] - 2026-12-17
 
 ### Ajouté
@@ -257,7 +281,8 @@ Première version publiée de Zenith (reprise de Pomotaskv1, réorganisée en pl
 - Import / export JSON avec validation, sauvegarde et restauration sur Google Drive.
 - PWA installable et utilisable hors ligne (Service Worker).
 
-[Non publié]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.2.0...HEAD
+[Non publié]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.3.0...HEAD
+[4.3.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.2.0...v4.3.0
 [4.2.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.1.0...v4.2.0
 [4.1.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.0.0...v4.1.0
 [4.0.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.7.0...v4.0.0

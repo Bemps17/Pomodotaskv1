@@ -59,8 +59,8 @@
       <div class="section-header">
         <span class="section-title">Statistiques</span>
         <div class="export-row">
-          <button class="btn-ghost" id="exportBtn" style="font-size:.8rem;padding:7px 12px"><i class="ph ph-export" style="font-size:14px"></i> Export</button>
-          <button class="btn-ghost" id="importBtnTrigger" style="font-size:.8rem;padding:7px 12px"><i class="ph ph-download-simple" style="font-size:14px"></i> Import</button>
+          <button class="btn-ghost" id="exportBtn" style="font-size:var(--fs-sm);padding:7px 12px"><i class="ph ph-export" style="font-size:14px"></i> Export</button>
+          <button class="btn-ghost" id="importBtnTrigger" style="font-size:var(--fs-sm);padding:7px 12px"><i class="ph ph-download-simple" style="font-size:14px"></i> Import</button>
           <input type="file" id="importFileInput" accept=".json" style="display:none">
         </div>
       </div>
@@ -135,10 +135,7 @@
       </div>
       <div id="taskList"></div>
       <div id="taskMatrix" class="eisenhower" style="display:none"></div>
-      <div id="taskEmptyState" class="empty-state" style="display:none">
-        <div class="empty-icon"><i class="ph ph-clipboard-text"></i></div>
-        <p>Aucune tâche.<br>Appuie sur <b>+</b> pour commencer !</p>
-      </div>
+      <div id="taskEmptyState" style="display:none"></div>
     </div>
 
     <!-- POMODORO -->
@@ -168,7 +165,7 @@
       </div>
       <div class="input-group" style="margin-bottom:10px">
         <label class="input-label"><i class="ph ph-link-simple" style="font-size:12px"></i> Lier à une tâche</label>
-        <select class="input" id="pomoTaskLink" style="font-size:.87rem"><option value="">— Aucune —</option></select>
+        <select class="input" id="pomoTaskLink" style="font-size:var(--fs-sm)"><option value="">— Aucune —</option></select>
       </div>
       <div class="sound-controls">
         <div class="sound-title"><i class="ph ph-music-notes" style="font-size:12px"></i> Ambiance sonore</div>
@@ -202,10 +199,7 @@
         </div>
       </div>
       <div id="notesList" class="notes-grid"></div>
-      <div id="notesEmpty" class="empty-state" style="display:none">
-        <div class="empty-icon"><i class="ph ph-note-pencil"></i></div>
-        <p>Aucune note.<br>Appuie sur <b>+</b> pour créer.</p>
-      </div>
+      <div id="notesEmpty" style="display:none"></div>
     </div>
   </div>
 
@@ -215,8 +209,9 @@
     <button class="nav-item" data-tab="agenda"><div class="nav-icon-wrap"><div class="nav-pill"></div><i class="ph-fill ph-calendar-blank nav-icon"></i></div><span class="nav-label">Agenda</span></button>
     <button class="nav-item active" data-tab="tasks"><div class="nav-icon-wrap"><div class="nav-pill"></div><i class="ph-fill ph-check-square nav-icon"></i></div><span class="nav-label">Tâches</span></button>
     <button class="nav-item" data-tab="pomodoro"><div class="nav-icon-wrap"><div class="nav-pill"></div><i class="ph-fill ph-timer nav-icon"></i></div><span class="nav-label">Focus</span></button>
-    <button class="nav-item" data-tab="notes"><div class="nav-icon-wrap"><div class="nav-pill"></div><i class="ph-fill ph-note-pencil nav-icon"></i></div><span class="nav-label">Notes</span></button>
-    <button class="nav-item" data-tab="dashboard"><div class="nav-icon-wrap"><div class="nav-pill"></div><i class="ph-fill ph-squares-four nav-icon"></i></div><span class="nav-label">Stats</span></button>
+    <button class="nav-item nav-extra" data-tab="notes"><div class="nav-icon-wrap"><div class="nav-pill"></div><i class="ph-fill ph-note-pencil nav-icon"></i></div><span class="nav-label">Notes</span></button>
+    <button class="nav-item nav-extra" data-tab="dashboard"><div class="nav-icon-wrap"><div class="nav-pill"></div><i class="ph-fill ph-squares-four nav-icon"></i></div><span class="nav-label">Stats</span></button>
+    <button class="nav-item nav-more" id="navMoreBtn" type="button" aria-haspopup="dialog" aria-controls="moreModal"><div class="nav-icon-wrap"><div class="nav-pill"></div><i class="ph-fill ph-dots-three-outline nav-icon"></i></div><span class="nav-label">Plus</span></button>
   </nav>
 </div>
 
@@ -380,7 +375,7 @@
           <div class="color-swatch swatch-purple" data-color="purple"></div>
         </div>
       </div>
-      <label style="display:flex;align-items:center;gap:9px;font-size:14px;cursor:pointer;margin-bottom:16px;color:var(--text-2)">
+      <label style="display:flex;align-items:center;gap:12px;font-size:var(--fs-sm);cursor:pointer;margin-bottom:20px;min-height:44px;color:var(--text-2)">
         <input type="checkbox" id="notePinInput"> <i class="ph ph-push-pin"></i> Épingler
       </label>
       <div style="display:flex;gap:8px">
@@ -393,6 +388,24 @@
 </div>
 
 <!-- SETTINGS MODAL -->
+<!-- Feuille « Plus » : ce qui ne tient pas dans la barre du bas (Notes, Stats, Réglages) -->
+<div class="modal-overlay" id="moreModal" role="dialog" aria-modal="true" aria-label="Plus">
+  <div class="sheet">
+    <div class="sheet-handle"></div>
+    <div class="sheet-header">
+      <span class="sheet-title"><i class="ph ph-dots-three-outline"></i> Plus</span>
+      <button class="sheet-close-btn" data-act="closeModal" data-modal="moreModal" aria-label="Fermer"><i class="ph ph-x"></i></button>
+    </div>
+    <div class="sheet-body">
+      <div class="more-list">
+        <button class="more-item" type="button" data-more-tab="notes"><i class="ph ph-note-pencil"></i><span>Notes</span><i class="ph ph-caret-right"></i></button>
+        <button class="more-item" type="button" data-more-tab="dashboard"><i class="ph ph-squares-four"></i><span>Stats</span><i class="ph ph-caret-right"></i></button>
+        <button class="more-item" type="button" id="moreSettingsBtn"><i class="ph ph-gear"></i><span>Réglages</span><i class="ph ph-caret-right"></i></button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div class="modal-overlay" id="settingsModal" role="dialog" aria-modal="true" aria-label="Paramètres">
   <div class="sheet">
     <div class="sheet-handle"></div>
@@ -475,7 +488,7 @@
             <label class="input-label">Fin de la pause</label>
             <input type="text" class="input" id="voiceTextBreakInput">
           </div>
-          <button class="btn-ghost" id="voiceTestBtn" style="font-size:.8rem;padding:7px 12px"><i class="ph ph-play"></i> Tester la voix</button>
+          <button class="btn-ghost" id="voiceTestBtn" style="font-size:var(--fs-sm);padding:7px 12px"><i class="ph ph-play"></i> Tester la voix</button>
           <div class="settings-help">Le volume de l'ambiance (pluie, forêt…) se règle dans l'onglet Focus et est mémorisé.</div>
         </div>
       </div>
@@ -488,8 +501,8 @@
             <input type="checkbox" id="remindersEnabledInput"> Me rappeler les tâches qui ont une heure
           </label>
           <div class="range-row" style="margin-top:8px">
-            <span style="font-size:.8rem;color:var(--text-2);flex:1">Quand ?</span>
-            <select class="input" id="remindersOffsetInput" style="width:auto;padding:6px 10px;font-size:.8rem">
+            <span style="font-size:var(--fs-sm);color:var(--text-2);flex:1">Quand ?</span>
+            <select class="input" id="remindersOffsetInput" style="width:auto;padding:6px 10px;font-size:var(--fs-sm)">
               <option value="0">À l'heure</option><option value="5">5 min avant</option><option value="10">10 min avant</option>
               <option value="15">15 min avant</option><option value="30">30 min avant</option><option value="60">1 h avant</option>
             </select>
@@ -498,10 +511,10 @@
             <input type="checkbox" id="morningEnabledInput"> Résumé du matin
           </label>
           <div class="range-row" style="margin-top:8px">
-            <span style="font-size:.8rem;color:var(--text-2);flex:1">À</span>
-            <input type="time" class="input" id="morningTimeInput" step="300" style="width:auto;padding:6px 10px;font-size:.8rem">
+            <span style="font-size:var(--fs-sm);color:var(--text-2);flex:1">À</span>
+            <input type="time" class="input" id="morningTimeInput" step="300" style="width:auto;padding:6px 10px;font-size:var(--fs-sm)">
           </div>
-          <button class="btn-ghost" id="remindersExactBtn" style="display:none;margin-top:10px;font-size:.8rem;padding:7px 12px">
+          <button class="btn-ghost" id="remindersExactBtn" style="display:none;margin-top:10px;font-size:var(--fs-sm);padding:7px 12px">
             <i class="ph ph-alarm"></i> Autoriser les rappels à la minute près
           </button>
           <div class="settings-help" id="remindersStatus"></div>
@@ -523,8 +536,8 @@
           <input type="checkbox" id="backupAutoInput"> Sauvegarde automatique chaque jour sur cet appareil
         </label>
         <div class="range-row" style="margin-top:8px">
-          <span style="font-size:.8rem;color:var(--text-2);flex:1">Sauvegardes conservées</span>
-          <select class="input" id="backupKeepInput" style="width:auto;padding:6px 10px;font-size:.8rem">
+          <span style="font-size:var(--fs-sm);color:var(--text-2);flex:1">Sauvegardes conservées</span>
+          <select class="input" id="backupKeepInput" style="width:auto;padding:6px 10px;font-size:var(--fs-sm)">
             <option value="5">5</option><option value="10">10</option><option value="20">20</option><option value="30">30</option>
           </select>
         </div>
@@ -541,10 +554,10 @@
       <div class="settings-section">
         <div class="settings-section-title"><i class="ph ph-text-t" style="font-size:13px"></i> Taille du texte</div>
         <div class="font-size-row">
-          <span style="font-size:13px;color:var(--text-2)">A</span>
-          <input type="range" id="fontSizeSlider" min="13" max="20" step="1" value="15" style="flex:1">
-          <span style="font-size:19px;color:var(--text-2)">A</span>
-          <span class="font-preview" id="fontSizePreview">15px</span>
+          <span style="font-size:var(--fs-sm);color:var(--text-2)">A</span>
+          <input type="range" id="fontSizeSlider" min="16" max="22" step="1" value="16" style="flex:1">
+          <span style="font-size:var(--fs-lg);color:var(--text-2)">A</span>
+          <span class="font-preview" id="fontSizePreview">16px</span>
         </div>
       </div>
 
@@ -578,7 +591,7 @@
           <button class="btn-primary full-width" id="syncNowBtn" type="button" style="justify-content:center;gap:10px;display:none">
             <i class="ph ph-arrows-clockwise" style="font-size:16px"></i> Synchroniser maintenant
           </button>
-          <label id="syncAutoRow" style="display:none;gap:8px;align-items:center;font-size:.8rem;min-width:0">
+          <label id="syncAutoRow" style="display:none;gap:8px;align-items:center;font-size:var(--fs-sm);min-width:0">
             <input type="checkbox" id="syncAutoInput" checked> <span style="min-width:0">Synchro automatique (ouverture, retour sur l'app, après chaque modification)</span>
           </label>
           <button class="btn-ghost full-width" id="syncUploadBtn" style="justify-content:flex-start;gap:10px;display:none">
@@ -591,7 +604,7 @@
             <i class="ph ph-sign-out" style="font-size:14px"></i> Déconnecter
           </button>
         </div>
-        <div style="margin-top:8px;font-size:.7rem;color:var(--text-3);line-height:1.6">
+        <div style="margin-top:8px;font-size:var(--fs-xs);color:var(--text-3);line-height:1.6">
           Connecte le même compte Google sur ton téléphone et ton ordinateur : tâches, notes et sessions se synchronisent par un fichier caché de Zenith sur ton Drive (dossier « appData », invisible ailleurs). La version la plus récente de chaque élément gagne, et une suppression se propage.
           Pas de temps réel : la mise à jour arrive à l'ouverture, au retour sur l'app ou quelques secondes après une modification. Sur le web, Google demande de te reconnecter environ toutes les heures (un appui sur « Synchroniser maintenant »).
         </div>
@@ -612,7 +625,7 @@
             <i class="ph ph-sign-out" style="font-size:14px"></i> Déconnecter Google Agenda
           </button>
         </div>
-        <div style="margin-top:8px;font-size:.7rem;color:var(--text-3);line-height:1.6" id="gcalHelpText">
+        <div style="margin-top:8px;font-size:var(--fs-xs);color:var(--text-3);line-height:1.6" id="gcalHelpText">
           Utilise le même Client ID OAuth que la sync Drive. Active aussi l'<b>API Google Calendar</b> dans la console Google Cloud.
           Les événements de ton agenda principal s'affichent dans l'onglet Agenda, et tu peux y envoyer tes tâches datées.
         </div>
@@ -640,7 +653,7 @@
         <button class="btn-danger" id="groqClearBtn" type="button" style="display:none;width:100%;justify-content:center;margin-top:8px">
           <i class="ph ph-trash" style="font-size:14px"></i> Oublier la clé
         </button>
-        <div style="margin-top:8px;font-size:.7rem;color:var(--text-3);line-height:1.6">
+        <div style="margin-top:8px;font-size:var(--fs-xs);color:var(--text-3);line-height:1.6">
           Avec une clé, chaque ajout rapide est analysé par Groq : date, heure, #catégorie, priorité, et case de la matrice d'Eisenhower si tu écris « urgent », « important », « pas urgent »…
           La clé reste sur cet appareil (jamais dans les sauvegardes). Sans clé, hors ligne ou si Groq ne répond pas en 5 s, l'analyse locale prend le relais.
           Clé gratuite sur console.groq.com.
@@ -661,7 +674,7 @@
           <button class="btn-ghost full-width" id="gtasksImportBtn" style="justify-content:flex-start;gap:10px;display:none">
             <i class="ph ph-tray-arrow-down" style="font-size:16px"></i> Importer maintenant
           </button>
-          <div id="gtasksOptions" style="display:none;flex-direction:column;gap:6px;font-size:.8rem">
+          <div id="gtasksOptions" style="display:none;flex-direction:column;gap:6px;font-size:var(--fs-sm)">
             <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="gtasksAutoInput"> Importer automatiquement à l'ouverture</label>
             <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="gtasksMarkDoneInput"> Cocher la tâche dans Google Tasks une fois importée</label>
           </div>
@@ -669,7 +682,7 @@
             <i class="ph ph-sign-out" style="font-size:14px"></i> Déconnecter Google Tasks
           </button>
         </div>
-        <div style="margin-top:8px;font-size:.7rem;color:var(--text-3);line-height:1.6">
+        <div style="margin-top:8px;font-size:var(--fs-xs);color:var(--text-3);line-height:1.6">
           Dis à Gemini « ajoute la tâche… » : il l'enregistre dans Google Tasks, et Zenith la récupère. Active l'<b>API Google Tasks</b> dans la console Google Cloud (même Client ID).
           Sur Android, tu peux aussi partager un texte vers Zenith, ou sélectionner un texte puis « Ajouter à Zenith ».
         </div>
@@ -688,7 +701,7 @@
           <i class="ph ph-download-simple" style="font-size:16px"></i>
           Installer Zenith sur cet appareil
         </button>
-        <div style="margin-top:8px;font-size:.7rem;color:var(--text-3);line-height:1.6">
+        <div style="margin-top:8px;font-size:var(--fs-xs);color:var(--text-3);line-height:1.6">
           Installe l'application sur ton écran d'accueil pour un accès rapide et une expérience pleine page.
         </div>
       </div>
@@ -727,9 +740,9 @@
   <div class="input-group">
     <label class="input-label">Priorité</label>
     <div style="display:flex;flex-direction:column;gap:8px">
-      <label style="display:flex;align-items:center;gap:9px;font-size:.87rem;cursor:pointer;color:var(--text-1)"><input type="checkbox" data-filter-p="high" checked> <i class="ph-fill ph-arrow-up" style="font-size:12px;color:var(--high)"></i> Haute</label>
-      <label style="display:flex;align-items:center;gap:9px;font-size:.87rem;cursor:pointer;color:var(--text-1)"><input type="checkbox" data-filter-p="med" checked> <i class="ph-fill ph-minus" style="font-size:12px;color:var(--med)"></i> Moyenne</label>
-      <label style="display:flex;align-items:center;gap:9px;font-size:.87rem;cursor:pointer;color:var(--text-1)"><input type="checkbox" data-filter-p="low" checked> <i class="ph-fill ph-arrow-down" style="font-size:12px;color:var(--low)"></i> Basse</label>
+      <label style="display:flex;align-items:center;gap:12px;font-size:var(--fs-sm);cursor:pointer;color:var(--text-1);min-height:44px"><input type="checkbox" data-filter-p="high" checked> <i class="ph-fill ph-arrow-up" style="font-size:12px;color:var(--high)"></i> Haute</label>
+      <label style="display:flex;align-items:center;gap:12px;font-size:var(--fs-sm);cursor:pointer;color:var(--text-1);min-height:44px"><input type="checkbox" data-filter-p="med" checked> <i class="ph-fill ph-minus" style="font-size:12px;color:var(--med)"></i> Moyenne</label>
+      <label style="display:flex;align-items:center;gap:12px;font-size:var(--fs-sm);cursor:pointer;color:var(--text-1);min-height:44px"><input type="checkbox" data-filter-p="low" checked> <i class="ph-fill ph-arrow-down" style="font-size:12px;color:var(--low)"></i> Basse</label>
     </div>
   </div>
   <div class="input-group" style="margin-top:18px">
