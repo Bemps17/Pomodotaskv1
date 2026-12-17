@@ -572,6 +572,21 @@ export function todayPlan(tasks: Task[], today: DateKey = todayStr()) {
     total: dueToday.filter(t => !t.done).length + doneToday
   };
 }
+// Geste « reporter » : la tâche passe à demain (l'heure éventuelle est conservée). Fonction pure : renvoie un nouvel objet.
+export function postponeToTomorrow<T extends Pick<Task, 'dueDate' | 'dueTime'>>(task: T, now: Date | number = new Date()): T {
+  return { ...task, dueDate: addDays(dateKey(now), 1) };
+}
+
+// Tâche à mettre en avant dans la carte « Maintenant » : non terminée, échéance aujourd'hui ou en retard ;
+// priorité d'abord, puis quadrant d'Eisenhower, puis échéance (la plus ancienne), puis heure.
+export function pickFocusTask(tasks: Task[], now: Date | number = new Date()): Task | null {
+  const today = dateKey(now);
+  const cands = tasks.filter(t => !t.deletedAt && !t.done && t.dueDate && t.dueDate <= today);
+  if (!cands.length) return null;
+  const rank = (t: Task): (string | number)[] => [PRIO_RANK[t.priority] ?? 1, QUAD_RANK[t.quadrant || autoQuadrant(t, today)], t.dueDate || '', t.dueTime || '99:99'];
+  return [...cands].sort((a, b) => { const x = rank(a), y = rank(b); for (let i = 0; i < x.length; i++) { if (x[i] < y[i]) return -1; if (x[i] > y[i]) return 1; } return 0; })[0];
+}
+
 export function greeting(hour: number): string { return hour < 5 ? 'Bonne nuit' : hour < 12 ? 'Bonjour' : hour < 18 ? 'Bon après-midi' : 'Bonsoir'; }
 
 // ── Markdown sûr ─────────────────────────────────────────────────────
@@ -589,4 +604,29 @@ export function safeMarkdown(md: string, libs: MarkdownLibs = defaultLibs): stri
   const { marked, DOMPurify } = libs;
   if (!marked || !DOMPurify?.sanitize) return escHtml(md || '');
   return DOMPurify.sanitize(marked.parse(md || '') as string, { USE_PROFILES: { html: true } });
+}
+
+// ===================== CONTRASTE SUR L'ACCENT =====================
+// Couleur du texte posé sur l'accent (h en degrés, s et l en %) : blanc ou encre sombre,
+// selon celle qui contraste le plus (WCAG). Le blanc sur un orange vif ne fait que ~2,8:1.
+export const ON_ACCENT_DARK = '#14102a';
+function hslToRgb(h: number, s: number, l: number): [number, number, number] {
+  s /= 100; l /= 100;
+  const k = (n: number) => (n + h / 30) % 12;
+  const a = s * Math.min(l, 1 - l);
+  const f = (n: number) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+  return [f(0), f(8), f(4)];
+}
+function relLum([r, g, b]: [number, number, number]): number {
+  const c = (v: number) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * c(r) + 0.7152 * c(g) + 0.0722 * c(b);
+}
+export function contrastRatio(l1: number, l2: number): number {
+  const [hi, lo] = l1 > l2 ? [l1, l2] : [l2, l1];
+  return (hi + 0.05) / (lo + 0.05);
+}
+export function onAccentColor(h: number, s: number, l: number): string {
+  const lum = relLum(hslToRgb(h, s, l));
+  const dark = relLum([0x14 / 255, 0x10 / 255, 0x2a / 255]);
+  return contrastRatio(lum, 1) >= contrastRatio(lum, dark) ? '#fff' : ON_ACCENT_DARK;
 }

@@ -1,6 +1,7 @@
 // Messages éphémères en bas de l'écran (#toast), avec un bouton d'action facultatif.
 // Mise en page : icône | texte (2 lignes max, coupé par « … ») | bouton. Rien ne déborde du cadre.
 import { escHtml } from '../core';
+import { haptic } from '../platform/haptics.js';
 
 let timer = null;
 
@@ -41,7 +42,7 @@ export function showActionToast(msg, { duration = 2400, action } = {}) {
     btn.className = 'toast-undo';
     btn.type = 'button';
     btn.innerHTML = `<i class="ph ph-arrow-counter-clockwise" aria-hidden="true"></i><span>${escHtml(action.label)}</span>`;
-    btn.addEventListener('click', () => { clear(); action.run(); toast.classList.remove('show'); });
+    btn.addEventListener('click', () => { clear(); haptic('light'); action.run(); toast.classList.remove('show'); });
     toast.appendChild(btn);
   }
   toast.classList.add('show');
