@@ -14,6 +14,22 @@ Le tag `vX.Y.Z` et la release GitHub sont créés automatiquement.
 
 ## [Non publié]
 
+## [4.2.0] - 2026-12-17
+
+### Ajouté
+- **Synchro entre appareils par Google Drive** : connecte le même compte Google sur le téléphone et l'ordinateur,
+  et tâches, notes, sessions et jours réussis se retrouvent partout. Un fichier caché de Zenith (dossier « appData »
+  de ton Drive) sert de relais : pas de serveur, pas de compte en plus. Synchro à l'ouverture, au retour sur l'app,
+  au retour du réseau et 5 s après chaque modification ; bouton « Synchroniser maintenant ».
+- Fusion élément par élément : la version la plus récente gagne, une suppression se propage (elle ne fait plus
+  réapparaître la tâche), une modification faite pendant la synchro n'est jamais écrasée.
+
+### Modifié
+- La section « Sync cloud » devient **Synchro Google Drive**. L'ancienne sauvegarde complète sur Drive reste disponible
+  (« Envoyer / Restaurer la copie de sauvegarde »), dans un fichier séparé.
+- Une session Google expirée (environ 1 h sur le web) ne déconnecte plus Drive : un appui sur « Synchroniser maintenant »
+  suffit. Sur Android, le jeton se renouvelle tout seul.
+
 ## [4.1.0] - 2026-12-17
 
 ### Ajouté
@@ -241,7 +257,8 @@ Première version publiée de Zenith (reprise de Pomotaskv1, réorganisée en pl
 - Import / export JSON avec validation, sauvegarde et restauration sur Google Drive.
 - PWA installable et utilisable hors ligne (Service Worker).
 
-[Non publié]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.1.0...HEAD
+[Non publié]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.2.0...HEAD
+[4.2.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.1.0...v4.2.0
 [4.1.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.0.0...v4.1.0
 [4.0.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.7.0...v4.0.0
 [3.7.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v3.6.0...v3.7.0
