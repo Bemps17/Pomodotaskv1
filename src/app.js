@@ -414,17 +414,12 @@ function navigateTo(tab) {
 
 document.querySelectorAll('.nav-item[data-tab]').forEach(btn => btn.addEventListener('click', () => navigateTo(btn.dataset.tab)));
 
-// Feuille « Plus » : Notes, Stats et Réglages (sur mobile, 5 entrées dans la barre du bas)
+// Feuille « Plus » : Notes et Stats (sur mobile, 5 entrées dans la barre du bas) ; les réglages = engrenage de l'en-tête
 document.getElementById('navMoreBtn').addEventListener('click', () => openModal('moreModal'));
 document.querySelectorAll('[data-more-tab]').forEach(btn => btn.addEventListener('click', () => {
   closeModal('moreModal');
   navigateTo(btn.dataset.moreTab);
 }));
-document.getElementById('moreSettingsBtn').addEventListener('click', () => {
-  closeModal('moreModal');
-  renderSettingsPanel();
-  openModal('settingsModal');
-});
 
 // ===================== MODAL =====================
 // Fenêtres : le focus va dans la fenêtre à l'ouverture, y reste (Tab), Échap ferme,

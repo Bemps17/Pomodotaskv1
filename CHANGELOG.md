@@ -14,6 +14,11 @@ Le tag `vX.Y.Z` et la release GitHub sont créés automatiquement.
 
 ## [Non publié]
 
+## [4.4.1] - 2026-12-17
+
+### Corrigé
+- **Doublon d'accès aux réglages** : « Réglages » retiré de la feuille « Plus » ; ils s'ouvrent par l'engrenage de l'en-tête.
+
 ## [4.4.0] - 2026-12-17
 
 ### Corrigé
@@ -311,7 +316,8 @@ Première version publiée de Zenith (reprise de Pomotaskv1, réorganisée en pl
 - Import / export JSON avec validation, sauvegarde et restauration sur Google Drive.
 - PWA installable et utilisable hors ligne (Service Worker).
 
-[Non publié]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.4.0...HEAD
+[Non publié]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.4.1...HEAD
+[4.4.1]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.4.0...v4.4.1
 [4.4.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.3.0...v4.4.0
 [4.3.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.2.0...v4.3.0
 [4.2.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.1.0...v4.2.0

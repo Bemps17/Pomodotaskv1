@@ -35,11 +35,9 @@ for (const theme of ['dark', 'light']) {
     await expect(page.locator('#panel-dashboard')).toHaveClass(/active/);
     await expect(page.locator('#navMoreBtn')).toHaveClass(/active/);
 
-    // Réglages depuis « Plus »
-    await page.locator('#navMoreBtn').click();
-    await page.locator('#moreSettingsBtn').click();
-    await expect(page.locator('#settingsModal.open')).toBeVisible();
-    await page.keyboard.press('Escape');
+    // Pas de doublon : les réglages ne sont que sur l'engrenage de l'en-tête
+    await expect(page.locator('#moreModal .more-item')).toHaveCount(2);
+    await expect(page.locator('#moreSettingsBtn')).toHaveCount(0);
 
     // Boutons de la barre : au moins 44 px de haut ; libellés ≥ 12 px
     for (const b of await items.all()) expect((await b.boundingBox()).height).toBeGreaterThanOrEqual(44);
