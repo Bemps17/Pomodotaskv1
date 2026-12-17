@@ -2,7 +2,7 @@
 <html lang="fr" data-theme="dark">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" id="metaThemeColor" content="#0f0f1a">
 <title>Zenith — Productivité</title>
 <meta name="mobile-web-app-capable" content="yes">
@@ -227,8 +227,15 @@
   <button class="immersive-exit" id="immersiveExitBtn"><i class="ph ph-arrows-in" style="font-size:15px"></i> Quitter</button>
   <div class="immersive-content">
     <div class="immersive-mode" id="immersiveModeLabel">MODE FOCUS</div>
-    <div class="immersive-time" id="immersiveTime">25:00</div>
+    <div class="immersive-ring" id="immersiveRingBox">
+      <svg viewBox="0 0 200 200" aria-hidden="true">
+        <circle class="immersive-ring-bg" cx="100" cy="100" r="92"/>
+        <circle class="immersive-ring-fg" id="immersiveRing" cx="100" cy="100" r="92" transform="rotate(-90 100 100)"/>
+      </svg>
+      <div class="immersive-time" id="immersiveTime">25:00</div>
+    </div>
     <div class="immersive-task" id="immersiveTask"></div>
+    <div class="immersive-ambient" id="immersiveAmbient" hidden><i class="ph ph-waveform" aria-hidden="true"></i><span id="immersiveAmbientName"></span></div>
     <div class="immersive-controls">
       <button class="pomo-sec-btn" data-act="clickId" data-target="pomoResetBtn" aria-label="Recommencer"><i class="ph ph-arrow-counter-clockwise"></i></button>
       <button class="pomo-main-btn" data-act="clickId" data-target="pomoPlayBtn" aria-label="Démarrer ou mettre en pause"><i class="ph-fill ph-play" id="immersivePlayIcon" style="font-size:26px"></i></button>
@@ -548,6 +555,14 @@
         <div class="settings-subtitle"><i class="ph ph-clock-counter-clockwise"></i> Sur cet appareil</div>
         <div id="backupList" class="backup-list"></div>
         <div class="settings-help">Une sauvegarde est aussi faite juste avant chaque import ou restauration : tu peux toujours revenir en arrière.</div>
+      </div>
+
+      <!-- Vibrations -->
+      <div class="settings-section">
+        <div class="settings-section-title"><i class="ph ph-vibrate" style="font-size:13px"></i> Vibrations</div>
+        <label class="settings-toggle-row">
+          <input type="checkbox" id="hapticsInput"> Retours haptiques (tâche terminée, fin de Pomodoro, appui long)
+        </label>
       </div>
 
       <!-- Font size -->

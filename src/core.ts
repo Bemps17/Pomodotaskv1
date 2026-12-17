@@ -572,6 +572,21 @@ export function todayPlan(tasks: Task[], today: DateKey = todayStr()) {
     total: dueToday.filter(t => !t.done).length + doneToday
   };
 }
+// Geste « reporter » : la tâche passe à demain (l'heure éventuelle est conservée). Fonction pure : renvoie un nouvel objet.
+export function postponeToTomorrow<T extends Pick<Task, 'dueDate' | 'dueTime'>>(task: T, now: Date | number = new Date()): T {
+  return { ...task, dueDate: addDays(dateKey(now), 1) };
+}
+
+// Tâche à mettre en avant dans la carte « Maintenant » : non terminée, échéance aujourd'hui ou en retard ;
+// priorité d'abord, puis quadrant d'Eisenhower, puis échéance (la plus ancienne), puis heure.
+export function pickFocusTask(tasks: Task[], now: Date | number = new Date()): Task | null {
+  const today = dateKey(now);
+  const cands = tasks.filter(t => !t.deletedAt && !t.done && t.dueDate && t.dueDate <= today);
+  if (!cands.length) return null;
+  const rank = (t: Task): (string | number)[] => [PRIO_RANK[t.priority] ?? 1, QUAD_RANK[t.quadrant || autoQuadrant(t, today)], t.dueDate || '', t.dueTime || '99:99'];
+  return [...cands].sort((a, b) => { const x = rank(a), y = rank(b); for (let i = 0; i < x.length; i++) { if (x[i] < y[i]) return -1; if (x[i] > y[i]) return 1; } return 0; })[0];
+}
+
 export function greeting(hour: number): string { return hour < 5 ? 'Bonne nuit' : hour < 12 ? 'Bonjour' : hour < 18 ? 'Bon après-midi' : 'Bonsoir'; }
 
 // ── Markdown sûr ─────────────────────────────────────────────────────

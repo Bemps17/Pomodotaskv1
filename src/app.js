@@ -14,11 +14,13 @@ import {
   uid, dateKey, todayStr, parseKey, addDays, nowIso, escHtml,
   normalizeChecklist, normalizeTask, normalizeNote, normalizeSession,
   isExpiredTombstone, validateImportData, autoQuadrant, nextOccurrenceDate, safeMarkdown,
-  parseQuickAdd, parseSyncFile, buildSyncFile, mergeSync, planReminders, morningSummary, snoozeTarget, accentFromHex, resolveTheme, todayPlan, greeting
+  parseQuickAdd, parseSyncFile, buildSyncFile, mergeSync, planReminders, morningSummary, snoozeTarget, accentFromHex, resolveTheme, todayPlan, greeting, postponeToTomorrow, pickFocusTask
 } from './core';
 import { SoundBank } from './sounds.js';
 import { APP_VERSION, IS_NATIVE, NativePlugins, PHONE_CAL } from './platform/native.js';
 import { registerPwa } from './platform/pwa.js';
+import { haptic, setHapticsEnabled } from './platform/haptics.js';
+import { initKeyboard } from './platform/keyboard.js';
 import { showToast, showUndoToast } from './ui/toast.js';
 import { groqConfig, smartParse, groqChat } from './ai/groq.js';
 import { findSyncFile, readSyncFile, writeSyncFile } from './sync/drive.js';
@@ -82,6 +84,7 @@ const DEFAULT_SETTINGS = {
   voiceTextFocus: "Session de focus terminée. C'est l'heure de la pause !",
   voiceTextBreak: "Pause terminée. C'est reparti !",
   tasksView: 'list',            // 'list' | 'matrix' (Eisenhower)
+  haptics: true,                // vibrations (Capacitor Haptics ou navigator.vibrate)
   sound: {
     enabled: true,              // interrupteur général (alarme, son de tâche, voix)
     alarm: 'bell',              // son de fin de session Pomodoro
@@ -784,7 +787,7 @@ const wToggleCardSub = async (kind, ownerId, subId, event) => {
   const o = checklistOwner(kind, ownerId); if (!o) return;
   const st = o.list.find(s => s.id === subId); if (!st) return;
   st.done = !st.done;
-  if (st.done) SoundBank.playUi('tick');
+  if (st.done) { SoundBank.playUi('tick'); haptic('light'); }
   await saveChecklistOwner(kind, o);
 };
 const wToggleCardExpand = key => {
@@ -854,6 +857,7 @@ function renderTasks() {
       ghostClass: 'sortable-ghost',
       dragClass: 'sortable-drag',
       handle: '.task-drag-handle',
+      onStart: () => haptic('selection'),
       // ── Mobile touch fixes ──────────────────────────────
       delay: 120,                  // ms avant activation (évite conflit scroll)
       delayOnTouchOnly: true,      // délai uniquement sur touch
@@ -903,6 +907,7 @@ function renderMatrix(filtered) {
   matrix.querySelectorAll('.quad-list').forEach(el => {
     _matrixSortables.push(new Sortable(el, {
       group: 'eisenhower', animation: 180, draggable: '.quad-item',
+      onStart: () => haptic('selection'),
       delay: 220, delayOnTouchOnly: true, touchStartThreshold: 4,
       forceFallback: true, fallbackOnBody: true, fallbackTolerance: 5,
       ghostClass: 'sortable-ghost',
@@ -926,14 +931,47 @@ document.getElementById('tasksViewMatrix').addEventListener('click', () => { set
 const wGetTask = id => tasks.find(t => t.id === id);
 window.openTaskModal = openTaskModal;
 
+// Micro-interaction de complétion (≤ 400 ms) : case qui se coche, titre barré, puis la ligne se replie
+// si elle va quitter la liste. Aucune animation avec « réduire les animations ».
+let completingUntil = 0;   // fin de l'animation en cours : renderToday attend jusque-là
+function playCompleteAnim(row, collapse) {
+  if (!row || reduceMotion() || row.classList.contains('completing')) return Promise.resolve(false);
+  completingUntil = Date.now() + 420;
+  const chk = row.querySelector('.task-check, .ag-check');
+  if (chk) { chk.classList.add('checked'); chk.innerHTML = '<i class="ph-fill ph-check" style="font-size:11px"></i>'; }
+  row.classList.add('completing');
+  return new Promise(resolve => {
+    setTimeout(() => {
+      if (!collapse) { resolve(true); return; }
+      row.style.height = row.offsetHeight + 'px';
+      void row.offsetHeight;
+      row.classList.add('collapsing');
+      row.style.height = '0px';
+      setTimeout(() => resolve(true), 180);
+    }, 220);
+  });
+}
+// La ligne sort-elle de la liste une fois la tâche terminée ?
+const rowLeavesOnDone = row => !!row.closest('#todayBody') || (settings.filterStatus === 'active' && !row.closest('#taskMatrix'));
+
 const wToggleTask = async (id, event) => {
   const task = tasks.find(t => t.id === id);
   if (!task) return;
+  // L'animation tourne pendant l'écriture en base ; l'affichage de la liste attend sa fin (≤ 400 ms).
+  let anim = null;
+  if (!task.done) {
+    const row = (event?.target?.closest?.('.task-item, .today-task')) || document.getElementById('chk-' + id)?.closest('.task-item, .today-task');
+    if (row) anim = playCompleteAnim(row, rowLeavesOnDone(row));
+  }
+  const animated = !!anim && !reduceMotion();
+  const wasSpawned = !!task.spawnedNext;
   task.done = !task.done;
   task.completedAt = task.done ? todayStr() : null;
   const chkEl = document.getElementById('chk-' + id);
-  if (chkEl && anime) anime({ targets: chkEl, scale:[1,1.45,1], duration:380, easing:'easeOutBack' });
+  if (!animated && chkEl && anime) anime({ targets: chkEl, scale:[1,1.45,1], duration:380, easing:'easeOutBack' });
+  let spawned = null;
   if (task.done) {
+    haptic('success');
     settings.completionDates.push(todayStr());
     updateStreak(); saveSettings();
     if (confetti) {
@@ -947,14 +985,118 @@ const wToggleTask = async (id, event) => {
     showToast('<i class="ph ph-confetti" style="font-size:13px"></i> Tâche accomplie !');
     const next = spawnNextOccurrence(task);
     if (next) {
+      spawned = next;
       tasks.push(next);
       await dbPut('tasks', next);
       showToast(`<i class="ph ph-repeat" style="font-size:13px"></i> Prochaine occurrence : ${fmtDayShort(next.dueDate)}`);
     }
   }
   await dbPut('tasks', task);
+  if (anim) await anim;
   renderTasks(); renderAgenda(); buildFuseIndexes(); updatePomoTaskSelect();
+  return { task, spawned, wasSpawned };
 };
+
+// Annule une complétion (geste glisser ou « Annuler ») : rouvre la tâche et retire l'occurrence créée.
+async function undoComplete({ task, spawned, wasSpawned }) {
+  if (spawned) { tasks = tasks.filter(t => t.id !== spawned.id); await dbDelete('tasks', spawned.id); }
+  task.done = false; task.completedAt = null; task.spawnedNext = wasSpawned;
+  const i = settings.completionDates.lastIndexOf(todayStr());
+  if (i !== -1) { settings.completionDates.splice(i, 1); saveSettings(); }
+  await dbPut('tasks', task);
+  renderTasks(); renderAgenda(); buildFuseIndexes(); updatePomoTaskSelect();
+}
+
+// =====================================================================
+// GESTES SUR LES CARTES — glisser à droite = terminer, à gauche = reporter à demain.
+// Pointer events ; l'axe se verrouille après 10 px (vertical = on laisse défiler la page).
+// Sans effet sur la poignée Sortable, les boutons, les cases, l'appui long et pendant un glisser-déposer.
+// =====================================================================
+const SWIPE_SEL = '#taskList .task-item:not(.done), #todayBody .today-task:not(.done)';
+const SWIPE_SKIP = 'button, a, input, select, textarea, .task-check, .task-drag-handle, .task-actions, .card-checklist, [data-longpress]';
+const SWIPE_RATIO = 0.35;
+const swipe = { endedAt: 0, row: null, id: '', x: 0, y: 0, dx: 0, axis: '', bg: null, w: 0, pid: 0, parent: null };
+
+function swipeEnd(reset = true) {
+  const r = swipe.row;
+  if (r && reset) {
+    r.style.transition = 'transform .2s ease';
+    r.style.transform = '';
+    setTimeout(() => { r.classList.remove('swiping'); r.style.transition = ''; }, 200);
+  } else r?.classList.remove('swiping');
+  swipe.bg?.remove();
+  if (swipe.parent) swipe.parent.style.overflowX = '';
+  Object.assign(swipe, { row: null, axis: '', bg: null, dx: 0, parent: null });
+}
+const dragging = row => !!row.closest('.sortable-chosen, .sortable-drag, .sortable-ghost') || !!document.querySelector('.sortable-fallback');
+document.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  const row = e.target.closest?.(SWIPE_SEL);
+  if (!row || e.target.closest(SWIPE_SKIP) || dragging(row)) return;
+  if (swipe.row) swipeEnd(false);
+  const taskEl = row.querySelector('[data-id]');
+  Object.assign(swipe, { row, id: row.dataset.id || taskEl?.dataset.id || '', x: e.clientX, y: e.clientY, dx: 0, axis: '', pid: e.pointerId, w: row.offsetWidth });
+});
+document.addEventListener('pointermove', e => {
+  const row = swipe.row; if (!row || e.pointerId !== swipe.pid) return;
+  const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
+  if (!swipe.axis) {
+    if (Math.hypot(dx, dy) < 10) return;
+    if (Math.abs(dy) >= Math.abs(dx) || dragging(row)) { swipeEnd(false); return; }   // défilement vertical : on s'efface
+    swipe.axis = 'x';
+    lpCancel();
+    // Fond coloré posé derrière la carte (frère absolu) : révélé par le déplacement
+    const parent = row.parentElement;
+    if (getComputedStyle(parent).position === 'static') parent.style.position = 'relative';
+    parent.style.overflowX = 'clip'; swipe.parent = parent;
+    const bg = document.createElement('div');
+    bg.className = 'swipe-bg';
+    bg.innerHTML = '<span class="swipe-act right"><i class="ph-fill ph-check-circle"></i><b>Terminer</b></span><span class="swipe-act left"><b>Demain</b><i class="ph-fill ph-calendar-plus"></i></span>';
+    Object.assign(bg.style, { top: row.offsetTop + 'px', left: row.offsetLeft + 'px', width: row.offsetWidth + 'px', height: row.offsetHeight + 'px', borderRadius: getComputedStyle(row).borderRadius });
+    parent.insertBefore(bg, row);
+    swipe.bg = bg;
+    row.classList.add('swiping');
+    try { row.setPointerCapture(e.pointerId); } catch {}
+  }
+  swipe.dx = Math.max(-swipe.w, Math.min(swipe.w, dx));
+  row.style.transform = `translateX(${swipe.dx}px)`;
+  const ratio = Math.abs(swipe.dx) / swipe.w;
+  swipe.bg.dataset.dir = swipe.dx > 0 ? 'right' : 'left';
+  swipe.bg.classList.toggle('armed', ratio >= SWIPE_RATIO);
+  if (swipe.armed !== (ratio >= SWIPE_RATIO)) { swipe.armed = ratio >= SWIPE_RATIO; if (swipe.armed) haptic('selection'); }
+});
+async function swipeRelease() {
+  const row = swipe.row; if (!row) return;
+  const { axis, dx, w, id } = swipe;
+  if (axis !== 'x') { swipeEnd(false); return; }
+  swipe.endedAt = Date.now();   // le clic qui suit un glissement ne doit pas ouvrir la tâche (voir plus bas)
+  if (Math.abs(dx) / w < SWIPE_RATIO) { swipeEnd(true); return; }
+  const task = tasks.find(t => t.id === id);
+  swipeEnd(true);
+  swipe.armed = false;
+  if (!task || task.done) return;
+  if (dx > 0) {
+    const res = await wToggleTask(id, { target: row });
+    if (res) showUndoToast({ icon: 'ph-check-circle', title: task.title, detail: 'Terminée' }, () => undoComplete(res));
+  } else {
+    const before = task.dueDate;
+    Object.assign(task, postponeToTomorrow(task, new Date()));
+    haptic('medium');
+    await dbPut('tasks', task);
+    renderTasks(); renderAgenda(); buildFuseIndexes();
+    showUndoToast({ icon: 'ph-calendar-plus', title: task.title, detail: 'Reportée à demain' }, async () => {
+      task.dueDate = before;
+      await dbPut('tasks', task);
+      renderTasks(); renderAgenda(); buildFuseIndexes();
+    });
+  }
+}
+// Clic fantôme après un glissement : étouffé seulement dans les listes (le bouton « Annuler » du toast reste cliquable)
+document.addEventListener('click', e => {
+  if (Date.now() - swipe.endedAt < 400 && e.target.closest?.('#taskList, #todayBody')) { e.stopPropagation(); e.preventDefault(); }
+}, true);
+document.addEventListener('pointerup', e => { if (swipe.row && e.pointerId === swipe.pid) swipeRelease(); });
+document.addEventListener('pointercancel', e => { if (swipe.row && e.pointerId === swipe.pid) { if (swipe.axis === 'x') swipe.endedAt = Date.now(); swipeEnd(swipe.axis === 'x'); } });
 
 const RECURRENCE_LABELS = { daily:'Quotidienne', weekdays:'Lun → ven', weekly:'Hebdo', monthly:'Mensuelle' };
 
@@ -1024,6 +1166,7 @@ taskSearchClear.addEventListener('click', () => { taskSearchInput.value = ''; ta
 
 // ===================== POMODORO =====================
 const RING_CIRCUMFERENCE = 2 * Math.PI * 96;
+const IMMERSIVE_RING_C = 2 * Math.PI * 92;   // anneau SVG du mode immersif (rayon 92)
 let pomo = {
   mode: 'focus', running: false,
   remaining: 0, total: 0,
@@ -1080,6 +1223,7 @@ async function onPomoComplete() {
   await dbPut('sessions', session);
   if (pomo.mode === 'focus') pomo.sessionCount++;
   updateSessionDots(); renderPomoHistory();
+  haptic('medium');
   SoundBank.announce(pomo.mode === 'focus' ? settings.voiceTextFocus : settings.voiceTextBreak);
   if (pomo.mode === 'focus' && confetti) confetti({ particleCount:40, spread:50, origin:{x:.5,y:.4}, ticks:150 });
   showToast(pomo.mode==='focus' ? '<i class="ph ph-star" style="font-size:13px"></i> Session terminée !' : '<i class="ph ph-coffee" style="font-size:13px"></i> Pause terminée !');
@@ -1095,6 +1239,7 @@ function updatePomoDisplay() {
   document.getElementById('immersiveTime').textContent = str;
   const pct = 1 - (pomo.remaining / Math.max(pomo.total, 1));
   const offset = RING_CIRCUMFERENCE - pct * RING_CIRCUMFERENCE;
+  document.getElementById('immersiveRing').style.strokeDashoffset = String(IMMERSIVE_RING_C * (1 - pct));
   if (anime) anime({ targets:'#pomoRing', strokeDashoffset:offset, duration:500, easing:'easeOutQuart' });
   else document.getElementById('pomoRing').style.strokeDashoffset = offset;
 }
@@ -1142,8 +1287,24 @@ document.getElementById('pomoTaskLink').addEventListener('change', e => {
 });
 
 // Immersive
+// Nom de l'ambiance en cours (bouton actif de l'onglet Focus) affiché dans le mode immersif
+function renderImmersiveAmbient() {
+  const btn = document.querySelector('.sound-btn.active');
+  const box = document.getElementById('immersiveAmbient');
+  const name = btn && btn.dataset.sound !== 'none' ? btn.textContent.trim() : '';
+  document.getElementById('immersiveAmbientName').textContent = name;
+  box.hidden = !name;
+}
+// Transition douce (View Transitions) si le navigateur la gère et sans « réduire les animations » ; sinon changement direct.
+function withViewTransition(fn) {
+  if (document.startViewTransition && !reduceMotion()) document.startViewTransition(fn);
+  else fn();
+}
 document.getElementById('pomoImmersiveBtn').addEventListener('click', () => {
-  document.getElementById('immersive-overlay').classList.add('open');
+  const t = tasks.find(x => x.id === pomo.linkedTask);
+  document.getElementById('immersiveTask').textContent = t ? t.title : '';
+  renderImmersiveAmbient();
+  withViewTransition(() => document.getElementById('immersive-overlay').classList.add('open'));
   document.documentElement.requestFullscreen?.().catch(() => {});
 });
 document.getElementById('immersiveExitBtn').addEventListener('click', () => {
@@ -1189,6 +1350,7 @@ document.getElementById('localSoundBtn').insertAdjacentHTML('beforebegin', Sound
   `<button class="sound-btn" data-sound="${a.key}"><span class="sound-icon"><i class="ph ph-${a.icon}"></i></span>${a.label}</button>`).join(''));
 function setActiveSoundBtn(btn) {
   document.querySelectorAll('.sound-btn').forEach(b => b.classList.toggle('active', b === btn));
+  renderImmersiveAmbient();
 }
 document.querySelectorAll('.sound-btn').forEach(btn => {
   btn.addEventListener('click', () => {
@@ -1710,6 +1872,7 @@ function initAgendaDrag() {
   _agendaSortables.forEach(sb => { try { sb.destroy(); } catch (e) {} });
   _agendaSortables = [];
   const common = {
+    onStart: () => haptic('selection'),
     draggable: '.ag-task', delay: 220, delayOnTouchOnly: true, animation: reduceMotion() ? 0 : 150,
     ghostClass: 'ag-drag-ghost', chosenClass: 'ag-drag-chosen', filter: '.ag-check, .ag-mini-btn', preventOnFilter: false,
   };
@@ -2177,7 +2340,7 @@ document.addEventListener('pointerdown', e => {
     const target = longPress.el; lpCancel();
     if (!target) return;
     longPress.firedAt = Date.now();
-    navigator.vibrate?.(18);
+    haptic('medium');
     handleLongPress(target);
   }, 480);
 });
@@ -2269,6 +2432,9 @@ document.getElementById('alarmTestBtn').addEventListener('click', () => SoundBan
 document.getElementById('taskSoundInput').addEventListener('change', e => { saveSound({ taskComplete: e.target.checked }); SoundBank.playUi('complete'); });
 document.getElementById('voiceVolumeInput').addEventListener('input', e => { settings.sound.voiceVolume = Number(e.target.value); document.getElementById('voiceVolumeVal').textContent = e.target.value + '%'; });
 document.getElementById('voiceVolumeInput').addEventListener('change', () => saveSettings());
+// Vibrations : réglage on/off (activé par défaut)
+function renderHapticsSetting() { document.getElementById('hapticsInput').checked = settings.haptics !== false; setHapticsEnabled(settings.haptics !== false); }
+document.getElementById('hapticsInput').addEventListener('change', e => { settings.haptics = e.target.checked; saveSettings(); setHapticsEnabled(e.target.checked); haptic('medium'); });
 
 // =====================================================================
 // SAUVEGARDES
@@ -2281,7 +2447,7 @@ const BACKUP_REASONS = { auto: 'Automatique', manual: 'Manuelle', 'before-import
 // Réglages « données » restaurés avec les tâches (la série et l'historique de complétion)
 const DATA_SETTING_KEYS = ['completionDates', 'streak', 'lastActiveDate'];
 // Préférences restaurées seulement si on le demande
-const PREF_SETTING_KEYS = ['theme','accentPreset','fontSize','pomoDurations','pomoDailyGoal','voiceEnabled','voiceTextFocus','voiceTextBreak','sound','tasksView','notesView','currentSort'];
+const PREF_SETTING_KEYS = ['theme','accentPreset','fontSize','pomoDurations','pomoDailyGoal','voiceEnabled','voiceTextFocus','voiceTextBreak','sound','haptics','tasksView','notesView','currentSort'];
 let backups = [];
 let _dataDirty = false;
 let _driveAutoTimer = null;
@@ -3190,6 +3356,8 @@ function renderTodaySoon() { cancelAnimationFrame(_todayRaf); _todayRaf = reques
 function renderToday() {
   const body = document.getElementById('todayBody');
   if (!body) return;
+  // Une ligne est en train de se replier : on attend la fin de l'animation avant de redessiner
+  if (Date.now() < completingUntil) { setTimeout(renderTodaySoon, completingUntil - Date.now() + 20); return; }
   const today = todayStr(), now = new Date();
   const plan = todayPlan(tasks, today);
   document.getElementById('todayGreet').textContent = greeting(now.getHours());
@@ -3214,20 +3382,29 @@ function renderToday() {
     </div>`;
 
   let html = '';
-  if (next) {
-    html += `<div class="today-card"><div class="section-title"><i class="ph ph-clock"></i> Ensuite</div>
-      <div class="today-next" ${next.kind === 'task' ? `data-act="openTask" data-id="${escHtml(next.id)}"` : ''}>
-        <div class="today-next-time">${next.start <= nowHm ? 'En cours' : next.start.replace(':', 'h')}</div>
-        <div><div class="today-next-title">${escHtml(next.title)}</div>
-        <div class="today-next-sub">${next.kind === 'event' ? (next.location ? escHtml(next.location) : 'Agenda') : 'Tâche'}${next.end ? ' · jusqu\'à ' + next.end.replace(':', 'h') : ''}</div></div>
-      </div></div>`;
+  // Carte « Maintenant » : prochain rendez-vous + tâche la plus importante + lancement du Focus. Rien à montrer : pas de carte.
+  const focusTask = pickFocusTask(tasks, now);
+  const nextShown = next && !(focusTask && next.kind === 'task' && next.id === focusTask.id);   // pas deux fois la même tâche
+  if (nextShown || focusTask) {
+    html += `<div class="today-card today-now"><div class="section-title"><i class="ph ph-crosshair"></i> Maintenant</div>
+      ${nextShown ? `<div class="now-block" ${next.kind === 'task' ? `data-act="openTask" data-id="${escHtml(next.id)}"` : ''}>
+        <div class="now-label">${next.start <= nowHm ? 'En cours' : 'Ensuite · ' + next.start.replace(':', 'h')}</div>
+        <div class="now-title">${escHtml(next.title)}</div>
+        <div class="now-sub">${next.kind === 'event' ? (next.location ? escHtml(next.location) : 'Agenda') : 'Tâche'}${next.end ? ' · jusqu\'à ' + next.end.replace(':', 'h') : ''}</div>
+      </div>` : ''}
+      ${focusTask ? `<div class="now-block" data-act="openTask" data-id="${escHtml(focusTask.id)}">
+        <div class="now-label">À faire en priorité</div>
+        <div class="now-title">${escHtml(focusTask.title)}</div>
+        <div class="now-sub">${focusTask.dueDate < today ? `En retard · ${fmtDayShort(focusTask.dueDate)}` : focusTask.dueTime ? focusTask.dueTime.replace(':', 'h') : 'Dans la journée'} · ${pLabels[focusTask.priority]}</div>
+      </div>
+      <button class="today-btn primary now-cta" data-act="focusTask" data-id="${escHtml(focusTask.id)}"><i class="ph-fill ph-play"></i> Lancer un Focus</button>` : ''}
+    </div>`;
   }
   html += `<div class="today-card"><div class="section-title"><i class="ph ph-star"></i> Priorités du jour</div>
     ${plan.top.length ? plan.top.map(row).join('') : (plan.done
       ? emptyState({ icon: 'confetti', text: 'Tout est fait pour aujourd\'hui. Bravo !', compact: true })
       : emptyState({ icon: 'sun-horizon', text: 'Rien de prévu aujourd\'hui.', actionLabel: 'Ajouter une tâche', action: 'todayQuickAdd', compact: true }))}
     <div class="today-actions">
-      ${plan.top[0] ? `<button class="today-btn primary" data-act="focusTask" data-id="${escHtml(plan.top[0].id)}"><i class="ph-fill ph-play"></i> Focus sur la 1re</button>` : ''}
       ${plan.top.length || plan.done ? '<button class="today-btn" data-act="todayQuickAdd"><i class="ph ph-lightning"></i> Ajouter</button>' : ''}
       <button class="today-btn" data-act="goTab" data-tab="agenda"><i class="ph ph-calendar-blank"></i> Agenda</button>
     </div></div>`;
@@ -3379,10 +3556,12 @@ function focusMinutesByTask() {
 function fmtMinutes(m) { return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ' ' + String(m % 60).padStart(2, '0') : ''}`; }
 function focusOnTask(id) {
   const task = tasks.find(t => t.id === id); if (!task) return;
-  navigateTo('pomodoro'); settings.activeTab = 'pomodoro'; saveSettings();
+  withViewTransition(() => navigateTo('pomodoro'));
+  settings.activeTab = 'pomodoro'; saveSettings();
   updatePomoTaskSelect();
   const sel = document.getElementById('pomoTaskLink');
   sel.value = id; pomo.linkedTask = id;
+  document.getElementById('immersiveTask').textContent = task.title;
   if (!pomo.running) { if (pomo.mode !== 'focus') pomoSetMode('focus'); startPomo(); }
   showToast(`<i class="ph ph-timer" style="font-size:13px"></i> Focus : ${escHtml(task.title)}`);
 }
@@ -3622,6 +3801,9 @@ async function initApp() {
     setTimeout(() => showToast(`<i class="ph ph-sparkle" style="font-size:13px"></i> Zenith mis à jour en v${APP_VERSION}`, 4000), 800);
   }
   localStorage.setItem('zenith_last_version', APP_VERSION);
+
+  renderHapticsSetting();
+  initKeyboard();
 
   // Volume d'ambiance mémorisé
   document.getElementById('volumeSlider').value = settings.sound.ambientVolume;

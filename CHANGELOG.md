@@ -14,6 +14,31 @@ Le tag `vX.Y.Z` et la release GitHub sont créés automatiquement.
 
 ## [Non publié]
 
+## [4.4.0] - 2026-12-17
+
+### Ajouté — UX mobile
+- **Gestes sur les cartes** (Tâches et Aujourd'hui) : glisser à droite = terminer, à gauche = reporter à demain
+  (seuil ≈ 35 % de la largeur, fond coloré + icône, « Annuler » dans le toast). Le défilement vertical, l'appui long
+  et le glisser-déposer (poignée) restent inchangés ; le menu d'appui long reste l'alternative.
+- **Complétion animée** : la case se coche, le titre se barre, puis la ligne se replie (≤ 400 ms, aucune animation
+  avec « réduire les animations »).
+- **Carte « Maintenant »** en tête d'Aujourd'hui : prochain rendez-vous, tâche la plus importante (priorité, puis
+  matrice d'Eisenhower, puis échéance) et bouton « Lancer un Focus ». Absente s'il n'y a rien à montrer.
+- **Retours haptiques** (`@capacitor/haptics`, repli `navigator.vibrate` sur le web) : tâche terminée, fin de Pomodoro,
+  appui long, début de glisser-déposer, annulation. Réglage « Vibrations » dans les Réglages (activé par défaut).
+- **Clavier mobile** : `interactive-widget=resizes-content` + variable `--kb-h` (visualViewport) ; le bouton +, les toasts
+  et les feuilles remontent au-dessus du clavier, le bouton + se cache quand un champ a le focus.
+- **Focus immersif** : anneau de progression autour du minuteur, tâche en cours (2 lignes max) et ambiance affichées ;
+  transition vers Focus par View Transitions quand le navigateur la gère.
+
+### Changé
+- La carte « Ensuite » d'Aujourd'hui est fondue dans « Maintenant » ; le bouton « Focus sur la 1re » (doublon) disparaît.
+
+### Corrigé
+- Débordements à 280 px (logo de l'en-tête, recherche, barre d'outils de l'agenda, lieu des événements, dates des notes,
+  boutons des titres de section) et zones tactiles < 44 px (cases et boutons de l'agenda), trouvés par le nouveau test
+  `tests/e2e/gabarit.spec.mjs` (280/360 px, clair/sombre : débordement, cibles ≥ 44 px, contraste ≥ 4,5:1).
+
 ## [4.3.0] - 2026-12-17
 
 ### Changé — Design : lisibilité et aération
@@ -281,7 +306,8 @@ Première version publiée de Zenith (reprise de Pomotaskv1, réorganisée en pl
 - Import / export JSON avec validation, sauvegarde et restauration sur Google Drive.
 - PWA installable et utilisable hors ligne (Service Worker).
 
-[Non publié]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.3.0...HEAD
+[Non publié]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.4.0...HEAD
+[4.4.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.3.0...v4.4.0
 [4.3.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.2.0...v4.3.0
 [4.2.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.1.0...v4.2.0
 [4.1.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.0.0...v4.1.0
