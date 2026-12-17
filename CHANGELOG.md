@@ -14,6 +14,15 @@ Le tag `vX.Y.Z` et la release GitHub sont créés automatiquement.
 
 ## [Non publié]
 
+## [4.7.0] - 2026-12-17
+
+### Ajouté
+- Agenda : **numéros de semaine** (norme ISO, lundi en premier) en pastille colorée : colonne « Sem. » à gauche de la vue Mois, et à côté de la période en vues Semaine et Jour (`isoWeek` dans le cœur).
+
+### Modifié
+- Agenda : la période (« 14 – 20 décembre 2026 ») a sa propre ligne sous les flèches et n'est plus jamais tronquée ; mois écrit en entier.
+- Vue Mois sur très petit écran (moins de 320 px) : la grille garde des cases lisibles et défile horizontalement au lieu de couper les numéros.
+
 ## [4.6.1] - 2026-12-17
 
 ### Corrigé
@@ -362,7 +371,8 @@ Première version publiée de Zenith (reprise de Pomotaskv1, réorganisée en pl
 - Import / export JSON avec validation, sauvegarde et restauration sur Google Drive.
 - PWA installable et utilisable hors ligne (Service Worker).
 
-[Non publié]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.6.1...HEAD
+[Non publié]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.7.0...HEAD
+[4.7.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.6.1...v4.7.0
 [4.6.1]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.6.0...v4.6.1
 [4.6.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.5.0...v4.6.0
 [4.5.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.4.1...v4.5.0

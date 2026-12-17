@@ -97,12 +97,15 @@ test("glisser une tâche d'un jour à l'autre dans la semaine change sa date", a
   await page.locator('.nav-item[data-tab="agenda"]').click();
   await page.locator('#agendaViews [data-view="week"]').click();
 
+  // Jour voisin (le lendemain, ou la veille un dimanche) : les deux restent à l'écran quel que soit le jour du test
   const target = await page.evaluate(() => {
     const days = [...document.querySelectorAll('#agendaBody .ag-day-body')].map(d => d.dataset.date);
-    return days.find(d => d !== ZenithCore.todayStr());
+    const i = days.indexOf(ZenithCore.todayStr());
+    return days[i < days.length - 1 ? i + 1 : i - 1];
   });
   const item = page.locator(`#agendaBody .ag-day-body[data-date="${today}"] [data-task-id="d"]`);
   const drop = page.locator(`#agendaBody .ag-day-body[data-date="${target}"]`);
+  await item.evaluate(el => el.scrollIntoView({ block: 'center' }));
   const a = await item.boundingBox(), b = await drop.boundingBox();
   await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
   await page.mouse.down();

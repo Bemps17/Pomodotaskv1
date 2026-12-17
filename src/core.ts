@@ -25,6 +25,13 @@ export function dateKey(d: Date | number | string): DateKey {
 export function todayStr(): DateKey { return dateKey(new Date()); }
 export function parseKey(k: DateKey): Date { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); }
 export function addDays(k: DateKey, n: number): DateKey { const d = parseKey(k); d.setDate(d.getDate() + n); return dateKey(d); }
+/** Numéro de semaine ISO 8601 (lundi = début ; la semaine 1 contient le premier jeudi de l'année) */
+export function isoWeek(k: DateKey): number {
+  const d = parseKey(k);
+  d.setDate(d.getDate() + 3 - ((d.getDay() + 6) % 7));   // jeudi de la même semaine
+  const jan4 = new Date(d.getFullYear(), 0, 4);
+  return 1 + Math.round(((d.getTime() - jan4.getTime()) / 864e5 - 3 + ((jan4.getDay() + 6) % 7)) / 7);
+}
 export function nowIso(): IsoStamp { return new Date().toISOString(); }
 
 // Horodatage de modification : toujours un ISO complet (UTC).
