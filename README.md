@@ -34,6 +34,10 @@ Application de productivité offline-first : gestion de tâches, timer Pomodoro,
 | `!haute` `!h` `!!!` · `!moyenne` `!!` · `!basse` `!` | priorité |
 | `#santé` | catégorie si elle existe, sinon tag |
 | `tous les jours`, `en semaine`, `tous les mardis`, `toutes les semaines`, `tous les mois` | répétition |
+| `urgent`, `asap`, `important`, `pas urgent`, `pas important` | case de la matrice d'Eisenhower (les mots restent dans le titre) |
+
+Avec une **clé Groq** (Paramètres › IA Groq), le texte est d'abord analysé par l'IA, ce qui comprend aussi les phrases libres ;
+l'analyse locale ci-dessus reste le repli (pas de clé, hors ligne, erreur ou plus de 5 s).
 
 Le même texte partagé vers l'app Android (menu Partager ou sélection « Ajouter à Zenith ») est compris de la même façon.
 
