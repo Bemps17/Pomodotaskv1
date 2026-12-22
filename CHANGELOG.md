@@ -14,6 +14,11 @@ Le tag `vX.Y.Z` et la release GitHub sont créés automatiquement.
 
 ## [Non publié]
 
+## [4.8.0] - 2026-12-22
+
+### Ajouté
+- Agenda : un événement qui a sa propre couleur dans Google Agenda la garde dans Zenith (web et Android). Les autres restent bleus.
+
 ## [4.7.0] - 2026-12-17
 
 ### Ajouté
@@ -371,7 +376,8 @@ Première version publiée de Zenith (reprise de Pomotaskv1, réorganisée en pl
 - Import / export JSON avec validation, sauvegarde et restauration sur Google Drive.
 - PWA installable et utilisable hors ligne (Service Worker).
 
-[Non publié]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.7.0...HEAD
+[Non publié]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.8.0...HEAD
+[4.8.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.7.0...v4.8.0
 [4.7.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.6.1...v4.7.0
 [4.6.1]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.6.0...v4.6.1
 [4.6.0]: https://github.com/Bemps17/Pomodotaskv1/compare/v4.5.0...v4.6.0

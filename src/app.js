@@ -14,7 +14,7 @@ import {
   uid, dateKey, todayStr, parseKey, addDays, isoWeek, nowIso, escHtml,
   normalizeChecklist, normalizeTask, normalizeNote, normalizeSession,
   isExpiredTombstone, validateImportData, autoQuadrant, nextOccurrenceDate, safeMarkdown,
-  parseQuickAdd, parseSyncFile, buildSyncFile, mergeSync, planReminders, morningSummary, snoozeTarget, accentFromHex, resolveTheme, todayPlan, greeting, postponeToTomorrow, pickFocusTask, onAccentColor
+  parseQuickAdd, parseSyncFile, buildSyncFile, mergeSync, planReminders, morningSummary, snoozeTarget, accentFromHex, resolveTheme, todayPlan, greeting, postponeToTomorrow, pickFocusTask, onAccentColor, eventColor
 } from './core';
 import { SoundBank } from './sounds.js';
 import { APP_VERSION, IS_NATIVE, NativePlugins, PHONE_CAL } from './platform/native.js';
@@ -1977,11 +1977,11 @@ function agendaItemsFor(key) {
   });
   gcal.events.forEach(ev => {
     if (ev.allDay) {
-      if (ev.startKey <= key && key < ev.endKey) items.push({ kind:'event', id: ev.id, title: ev.title, allDay: true, link: ev.link, startMs: ev.startMs });
+      if (ev.startKey <= key && key < ev.endKey) items.push({ kind:'event', id: ev.id, title: ev.title, allDay: true, link: ev.link, startMs: ev.startMs, color: ev.color });
     } else if (ev.startKey <= key && key <= ev.endKey) {
       const startsToday = ev.startKey === key, endsToday = ev.endKey === key;
       items.push({
-        kind: 'event', id: ev.id, title: ev.title, link: ev.link, location: ev.location, startMs: ev.startMs,
+        kind: 'event', id: ev.id, title: ev.title, link: ev.link, location: ev.location, startMs: ev.startMs, color: ev.color,
         allDay: !startsToday && !endsToday,
         start: startsToday ? ev.startTime : '00:00',
         end: endsToday ? ev.endTime : '23:59'
@@ -1990,6 +1990,9 @@ function agendaItemsFor(key) {
   });
   return items.sort((a, b) => (a.allDay === b.allDay ? 0 : a.allDay ? -1 : 1) || (a.start || '').localeCompare(b.start || '') || Number(!!a.done) - Number(!!b.done));
 }
+
+// Couleur propre à l'événement (voir eventColor) ; sans elle, le CSS garde le bleu du thème.
+const evColorStyle = it => it.color ? ` style="--ev-color:${escHtml(it.color)}"` : '';
 
 function agendaItemHtml(it, compact = false) {
   const time = it.allDay ? '' : `<span class="ag-time">${it.start}${compact ? '' : ' – ' + it.end}</span>`;
@@ -2000,13 +2003,14 @@ function agendaItemHtml(it, compact = false) {
     </div>`;
   }
   const loc = !compact && it.location ? `<span class="ag-loc"><i class="ph ph-map-pin"></i> ${escHtml(it.location)}</span>` : '';
+  const color = evColorStyle(it);
   if (!it.link) {
     // Agenda du téléphone : un appui ouvre l'app Agenda au bon jour
-    return `<div class="ag-item ag-event" data-act="openPhoneCal" data-ms="${Number(it.startMs) || 0}" title="Ouvrir dans l'agenda">
+    return `<div class="ag-item ag-event"${color} data-act="openPhoneCal" data-ms="${Number(it.startMs) || 0}" title="Ouvrir dans l'agenda">
       <i class="ph ph-calendar-blank ag-icon"></i>${time}<span class="ag-title">${escHtml(it.title)}</span>${loc}
     </div>`;
   }
-  return `<a class="ag-item ag-event" href="${escHtml(it.link || '#')}" target="_blank" rel="noopener" title="Ouvrir dans Google Agenda">
+  return `<a class="ag-item ag-event"${color} href="${escHtml(it.link || '#')}" target="_blank" rel="noopener" title="Ouvrir dans Google Agenda">
     <i class="ph ph-calendar-blank ag-icon"></i>${time}<span class="ag-title">${escHtml(it.title)}</span>${loc}
   </a>`;
 }
@@ -2081,7 +2085,7 @@ function renderAgenda() {
       const shown = items.slice(0, 3);
       return wk + `<div class="ag-cell ${key.slice(0, 7) !== month ? 'other' : ''} ${key === today ? 'today' : ''}" data-act="agendaDay" data-date="${key}">
         <div class="ag-cell-num">${parseKey(key).getDate()}</div>
-        ${shown.map(it => `<div class="ag-chip ${it.kind} ${it.done ? 'done' : ''} ${it.priority || ''}">${it.allDay ? '' : it.start + ' '}${escHtml(it.title)}</div>`).join('')}
+        ${shown.map(it => `<div class="ag-chip ${it.kind} ${it.done ? 'done' : ''} ${it.priority || ''}"${evColorStyle(it)}>${it.allDay ? '' : it.start + ' '}${escHtml(it.title)}</div>`).join('')}
         ${items.length > 3 ? `<div class="ag-more">+${items.length - 3}</div>` : ''}
       </div>`;
     }).join('')}
@@ -2249,9 +2253,9 @@ async function gcalFetch(method, url, body) {
 
 function mapGcalEvent(ev) {
   const allDay = !!ev.start?.date;
-  if (allDay) return { id: ev.id, title: ev.summary || '(Sans titre)', allDay, startKey: ev.start.date, endKey: ev.end?.date || addDays(ev.start.date, 1), link: ev.htmlLink, location: ev.location || '' };
+  if (allDay) return { id: ev.id, title: ev.summary || '(Sans titre)', allDay, startKey: ev.start.date, endKey: ev.end?.date || addDays(ev.start.date, 1), link: ev.htmlLink, location: ev.location || '', color: eventColor(ev) };
   const s = new Date(ev.start.dateTime), e = new Date(ev.end?.dateTime || ev.start.dateTime);
-  return { id: ev.id, title: ev.summary || '(Sans titre)', allDay, startKey: dateKey(s), endKey: dateKey(e), startTime: hhmmOf(s), endTime: hhmmOf(e), link: ev.htmlLink, location: ev.location || '' };
+  return { id: ev.id, title: ev.summary || '(Sans titre)', allDay, startKey: dateKey(s), endKey: dateKey(e), startTime: hhmmOf(s), endTime: hhmmOf(e), link: ev.htmlLink, location: ev.location || '', color: eventColor(ev) };
 }
 
 async function googleCalRefresh(force = false) {
@@ -2343,7 +2347,7 @@ async function phoneCalConnect({ silent = false } = {}) {
 
 function mapPhoneEvent(ev) {
   const s = new Date(ev.startDate), e = new Date(ev.endDate || ev.startDate);
-  const base = { id: String(ev.id), title: ev.title || '(Sans titre)', link: null, location: ev.location || '', startMs: ev.startDate };
+  const base = { id: String(ev.id), title: ev.title || '(Sans titre)', link: null, location: ev.location || '', startMs: ev.startDate, color: eventColor(ev) };
   if (ev.isAllDay) {
     // Android stocke les journées entières à minuit UTC, fin exclusive.
     const utcKey = d => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2,'0')}-${String(d.getUTCDate()).padStart(2,'0')}`;
