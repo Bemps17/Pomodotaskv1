@@ -838,3 +838,15 @@ export function onAccentColor(h: number, s: number, l: number): string {
   const dark = relLum([0x14 / 255, 0x10 / 255, 0x2a / 255]);
   return contrastRatio(lum, 1) >= contrastRatio(lum, dark) ? '#fff' : ON_ACCENT_DARK;
 }
+
+// ===================== COULEURS DE L'AGENDA =====================
+// Couleur propre à un événement, en #rrggbb, ou '' quand il garde celle de son agenda.
+// Google (web) donne un colorId de 1 à 11 ; Android donne un hexadécimal, « #00000000 » s'il n'y en a pas.
+const GCAL_COLORS: Record<string, string> = {
+  1: '#7986cb', 2: '#33b679', 3: '#8e24aa', 4: '#e67c73', 5: '#f6bf26', 6: '#f4511e',
+  7: '#039be5', 8: '#616161', 9: '#3f51b5', 10: '#0b8043', 11: '#d50000'
+};
+export function eventColor(ev: { colorId?: string | null; color?: string | null }): string {
+  if (ev.colorId && Object.hasOwn(GCAL_COLORS, ev.colorId)) return GCAL_COLORS[ev.colorId];
+  return ev.color && /^#[0-9a-f]{6}$/i.test(ev.color) ? ev.color.toLowerCase() : '';
+}

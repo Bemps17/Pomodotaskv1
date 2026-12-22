@@ -14,6 +14,9 @@ Le tag `vX.Y.Z` et la release GitHub sont créés automatiquement.
 
 ## [Non publié]
 
+### Ajouté
+- Agenda : un événement qui a sa propre couleur dans Google Agenda la garde dans Zenith (web et Android). Les autres restent bleus.
+
 ## [4.7.0] - 2026-12-17
 
 ### Ajouté
